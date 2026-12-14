@@ -1,0 +1,6 @@
+/target
+/guide
+/config.toml
+/.control
+*.log
+.DS_Store

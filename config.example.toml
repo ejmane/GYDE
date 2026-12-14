@@ -1,0 +1,52 @@
+# Rebuild configuration.
+#
+# This file is read from (in order): --config, ./config.toml, the folder
+# containing the rebuild executable, or the user config dir
+# (~/.config/rebuild/config.toml on Linux, %APPDATA%\rebuild\config.toml on Windows).
+#
+# Copy it to config.toml and add your key.
+
+[ai]
+# openai | anthropic | gemini | ollama
+provider = "openai"
+# Leave commented out to use the provider default. Any OpenAI-compatible
+# endpoint works here too (LM Studio, vLLM, OpenRouter, ...).
+# base_url = "https://api.openai.com/v1"
+model = "gpt-4o-mini"
+# Put the key here, or set api_key_env to the name of an environment variable.
+api_key = ""
+api_key_env = "OPENAI_API_KEY"
+temperature = 0.2
+max_output_tokens = 8000
+request_timeout_secs = 180
+retries = 3
+
+[scan]
+# Folders/files to skip. Wildcards are supported.
+exclude = [".git", "node_modules", "target", "dist", "build", "vendor", ".venv", "venv", "__pycache__", ".next", ".nuxt", "coverage", ".idea", ".vscode"]
+# Only look at these paths (empty = the whole project).
+focus = []
+# Skip files bigger than this.
+max_file_bytes = 200000
+# Safety budget for how much text may be sent in total.
+max_total_chars = 1500000
+# Approximate size of each analysis chunk.
+chunk_chars = 120000
+
+[output]
+dir = "./guide"
+open_browser = true
+write_markdown = true
+
+[guide]
+max_steps = 10
+# How much source code to show the AI per generated step.
+excerpt_chars = 30000
+
+[secrets]
+# .env keys whose values are safe to send. Everything else is redacted.
+env_allowlist = ["NODE_ENV", "PORT", "HOST", "DEBUG"]
+# Paths that should be treated as normal even if their name looks sensitive.
+allow_paths = []
+# Extra regexes for secrets. Every match is replaced with <redacted>.
+extra_patterns = []

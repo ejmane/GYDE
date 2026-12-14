@@ -1,0 +1,29 @@
+[package]
+name = "rebuild"
+version = "0.1.0"
+edition = "2021"
+description = "Turn an existing app into a step-by-step guide for rebuilding it yourself"
+license = "MIT"
+repository = "https://example.com/rebuild"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "5"
+globset = "0.4"
+ignore = "0.4"
+open = "5"
+pulldown-cmark = "0.13"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+strip = true
