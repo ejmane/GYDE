@@ -56,3 +56,13 @@ Progress log for Rebuild. Never delete completed milestones.
 - [ ] Generate a guide for one of the existing vibe-coded apps
 - [ ] Read through it as a learner and fix what is confusing
 - [ ] Tune prompts based on the result
+
+## Milestone 9: Learning depth and polish
+- [x] Syntax highlighting for code blocks (built-in tokenizer, offline)
+- [x] Cost estimate before a run, plus actual token usage and cost after
+- [x] Focus presets (`backend`, `frontend`/`ui`, `tests`, `docs`, `data`) and custom presets
+- [x] Provider presets (OpenRouter, Groq, DeepSeek, Together, Mistral, xAI, LM Studio, vLLM)
+- [x] Per-step self-check quizzes
+- [x] Glossary chapter (HTML tab and `glossary.md`)
+- [x] Progress export/import and print/PDF export
+- [x] `rebuild update`: re-render a guide from `analysis.json` without AI calls

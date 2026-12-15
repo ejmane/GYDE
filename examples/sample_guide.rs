@@ -6,7 +6,9 @@
 
 use rebuild::config::Config;
 use rebuild::guide::write_guide;
-use rebuild::pipeline::{Analysis, Architecture, GeneratedStep, StepContent, StepSpec};
+use rebuild::pipeline::{
+    Analysis, Architecture, GeneratedStep, GlossaryEntry, QuizItem, StepContent, StepSpec,
+};
 use rebuild::scan::{ExcludedFile, FileDoc, RedactedFile, ScanReport};
 use std::path::Path;
 
@@ -68,6 +70,10 @@ fn main() -> anyhow::Result<()> {
                     code_md: "In `src/main.rs`:\n\n```rust\nfn main() {\n    println!(\"Tiny Notes\");\n}\n```\n\nRun it with `cargo run`.".into(),
                     checkpoint_md: "`cargo run` prints `Tiny Notes`.".into(),
                     pitfalls_md: "- `cargo: command not found` → restart your shell after installing rustup.".into(),
+                    quiz: vec![QuizItem {
+                        question: "What does `cargo new` create?".into(),
+                        answer_md: "A new Rust package: `Cargo.toml`, `src/main.rs` and a git repository.".into(),
+                    }],
                 },
             },
             GeneratedStep {
@@ -86,7 +92,21 @@ fn main() -> anyhow::Result<()> {
                     code_md: "```rust\npub fn connect() -> rusqlite::Connection {\n    rusqlite::Connection::open(\"notes.db\").unwrap()\n}\n```".into(),
                     checkpoint_md: "`notes.db` is created when you run the app.".into(),
                     pitfalls_md: "- Remember to add the dependency to `Cargo.toml`.".into(),
+                    quiz: vec![QuizItem {
+                        question: "Why is a database better than a text file here?".into(),
+                        answer_md: "Concurrent edits, queries and typed rows come for free instead of being reimplemented by hand.".into(),
+                    }],
                 },
+            },
+        ],
+        glossary: vec![
+            GlossaryEntry {
+                term: "Cargo".into(),
+                definition_md: "Rust's build tool and package manager. `cargo run` compiles and starts the app.".into(),
+            },
+            GlossaryEntry {
+                term: "Migration".into(),
+                definition_md: "A versioned change to the database schema, applied once and recorded.".into(),
             },
         ],
     };

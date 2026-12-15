@@ -8,6 +8,7 @@ use rebuild::cache::Cache;
 use rebuild::config::{self, Config};
 use rebuild::guide;
 use rebuild::pipeline::Pipeline;
+use rebuild::pricing;
 use rebuild::scan;
 use rebuild::util::human_bytes;
 
@@ -38,12 +39,30 @@ enum Command {
         path: PathBuf,
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Only look at these paths or presets (backend, frontend/ui, tests,
+        /// docs, data; can be repeated)
+        #[arg(long)]
+        focus: Vec<String>,
         /// Print the full report as JSON
         #[arg(long)]
         json: bool,
         /// List every excluded file
         #[arg(long)]
         verbose: bool,
+    },
+    /// Re-render a guide from its saved analysis, without calling the AI
+    Update {
+        /// Output directory of an earlier run (contains analysis.json)
+        #[arg(default_value = "./guide")]
+        dir: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Write the re-rendered guide somewhere else
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Do not open the result in a browser
+        #[arg(long)]
+        no_browser: bool,
     },
 }
 
@@ -58,16 +77,18 @@ struct RunArgs {
     /// Config file to use
     #[arg(long)]
     config: Option<PathBuf>,
-    /// openai | anthropic | gemini | ollama
+    /// Provider preset or protocol: openai, anthropic, gemini, ollama,
+    /// openrouter, groq, deepseek, together, mistral, xai, lmstudio, vllm
     #[arg(long)]
     provider: Option<String>,
     /// Model name
     #[arg(long)]
     model: Option<String>,
-    /// API base URL (for OpenAI-compatible endpoints)
+    /// API base URL (for any OpenAI-compatible endpoint)
     #[arg(long)]
     base_url: Option<String>,
-    /// Only look at these paths (can be repeated)
+    /// Only look at these paths or presets (backend, frontend/ui, tests, docs,
+    /// data; can be repeated)
     #[arg(long)]
     focus: Vec<String>,
     /// Maximum number of generated steps
@@ -101,10 +122,15 @@ fn run() -> Result<()> {
         Some(Command::Scan {
             path,
             config,
+            focus,
             json,
             verbose,
         }) => {
-            let (cfg, _) = Config::load(config.as_deref())?;
+            let (mut cfg, _) = Config::load(config.as_deref())?;
+            if !focus.is_empty() {
+                cfg.scan.focus = focus;
+            }
+            cfg.scan.focus = cfg.scan.expand_focus(&path, &cfg.scan.focus);
             let report = scan::scan(&path, &cfg)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
@@ -113,6 +139,12 @@ fn run() -> Result<()> {
             }
             Ok(())
         }
+        Some(Command::Update {
+            dir,
+            config,
+            out,
+            no_browser,
+        }) => update_guide(dir, config, out, no_browser),
         None => run_guide(cli.run),
     }
 }
@@ -166,6 +198,7 @@ fn run_guide(args: RunArgs) -> Result<()> {
     if !root.exists() {
         bail!("path does not exist: {}", root.display());
     }
+    cfg.scan.focus = cfg.scan.expand_focus(&root, &cfg.scan.focus);
 
     print!("Rebuild · scanning {} ...\r", root.display());
     let _ = std::io::stdout().flush();
@@ -177,6 +210,7 @@ fn run_guide(args: RunArgs) -> Result<()> {
     print_scan_report(&report, args.verbose);
 
     if args.dry_run {
+        print_cost_estimate(&cfg, &report);
         println!("\nDry run: nothing was sent to the AI.");
         return Ok(());
     }
@@ -184,12 +218,21 @@ fn run_guide(args: RunArgs) -> Result<()> {
     let ai = AiClient::from_config(&cfg.ai)?;
     println!("\nAI: {}", ai.describe());
 
-    let summary = format!(
-        "Send {} files (~{} input tokens, {} of text) to the AI?",
-        report.files.len(),
-        report.estimated_tokens(),
-        human_bytes(report.total_chars as u64)
-    );
+    let summary = match estimate_cost(&cfg, &report) {
+        Some(cost) => format!(
+            "Send {} files (~{} input tokens, {} of text) to the AI? Estimated cost: {}",
+            report.files.len(),
+            report.estimated_tokens(),
+            human_bytes(report.total_chars as u64),
+            pricing::format_usd(cost)
+        ),
+        None => format!(
+            "Send {} files (~{} input tokens, {} of text) to the AI?",
+            report.files.len(),
+            report.estimated_tokens(),
+            human_bytes(report.total_chars as u64)
+        ),
+    };
     if !confirm(&summary, args.yes)? {
         bail!("aborted");
     }
@@ -210,7 +253,70 @@ fn run_guide(args: RunArgs) -> Result<()> {
         &cfg,
     )?;
 
+    let (input, output) = ai.usage();
+    if input + output > 0 {
+        let cost = pricing::price(&cfg.ai.provider, &cfg.ai.model, Some(&cfg.ai))
+            .map(|price| price.cost(input, output))
+            .map(pricing::format_usd)
+            .unwrap_or_else(|| "cost unknown".to_string());
+        println!(
+            "AI usage: {} input · {} output tokens · {}",
+            input, output, cost
+        );
+    }
     println!("\nGuide written to {}", index.display());
+    if cfg.output.open_browser {
+        if let Err(err) = open::that(&index) {
+            eprintln!("warning: could not open the browser: {err}");
+        }
+    }
+    Ok(())
+}
+
+fn estimate_cost(cfg: &Config, report: &scan::ScanReport) -> Option<f64> {
+    let (input, output) = pricing::estimate_run_tokens(
+        report.estimated_tokens() as u64,
+        cfg.guide.max_steps.max(3) as u64,
+    );
+    pricing::price(&cfg.ai.provider, &cfg.ai.model, Some(&cfg.ai))
+        .map(|price| price.cost(input, output))
+}
+
+fn print_cost_estimate(cfg: &Config, report: &scan::ScanReport) {
+    match estimate_cost(cfg, report) {
+        Some(cost) => println!(
+            "\nEstimated cost for this run: {} (rough; override prices in config.toml)",
+            pricing::format_usd(cost)
+        ),
+        None => println!(
+            "\nNo price known for `{}`; set ai.input_price_per_mtok and ai.output_price_per_mtok to get an estimate.",
+            cfg.ai.model
+        ),
+    }
+}
+
+fn update_guide(
+    dir: PathBuf,
+    config: Option<PathBuf>,
+    out: Option<PathBuf>,
+    no_browser: bool,
+) -> Result<()> {
+    let (mut cfg, _) = Config::load(config.as_deref())?;
+    // Re-render in place unless an explicit output directory is given.
+    cfg.output.dir = out.unwrap_or(dir);
+    if no_browser {
+        cfg.output.open_browser = false;
+    }
+    let saved = guide::SavedGuide::load(&cfg.output.dir)?;
+    let index = guide::write_guide(
+        &cfg.output.dir,
+        std::path::Path::new(&saved.root),
+        &saved.model,
+        &saved.analysis,
+        &saved.scan,
+        &cfg,
+    )?;
+    println!("Guide re-rendered at {}", index.display());
     if cfg.output.open_browser {
         if let Err(err) = open::that(&index) {
             eprintln!("warning: could not open the browser: {err}");

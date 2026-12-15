@@ -3,6 +3,7 @@
 use anyhow::{bail, Context, Result};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::config::AiConfig;
@@ -14,6 +15,14 @@ pub enum Provider {
     Anthropic,
     Gemini,
     Ollama,
+    OpenRouter,
+    Groq,
+    Deepseek,
+    Together,
+    Mistral,
+    Xai,
+    LmStudio,
+    Vllm,
 }
 
 impl Provider {
@@ -23,8 +32,17 @@ impl Provider {
             "anthropic" | "claude" => Ok(Provider::Anthropic),
             "gemini" | "google" => Ok(Provider::Gemini),
             "ollama" | "local" => Ok(Provider::Ollama),
+            "openrouter" | "or" => Ok(Provider::OpenRouter),
+            "groq" => Ok(Provider::Groq),
+            "deepseek" => Ok(Provider::Deepseek),
+            "together" => Ok(Provider::Together),
+            "mistral" => Ok(Provider::Mistral),
+            "xai" | "grok" => Ok(Provider::Xai),
+            "lmstudio" | "lm-studio" => Ok(Provider::LmStudio),
+            "vllm" => Ok(Provider::Vllm),
             other => bail!(
-                "unknown AI provider `{other}` (expected openai, anthropic, gemini or ollama)"
+                "unknown AI provider `{other}` (expected openai, anthropic, gemini, ollama, \
+                 openrouter, groq, deepseek, together, mistral, xai, lmstudio or vllm)"
             ),
         }
     }
@@ -35,6 +53,51 @@ impl Provider {
             Provider::Anthropic => "https://api.anthropic.com",
             Provider::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Provider::Ollama => "http://localhost:11434/v1",
+            Provider::OpenRouter => "https://openrouter.ai/api/v1",
+            Provider::Groq => "https://api.groq.com/openai/v1",
+            Provider::Deepseek => "https://api.deepseek.com/v1",
+            Provider::Together => "https://api.together.xyz/v1",
+            Provider::Mistral => "https://api.mistral.ai/v1",
+            Provider::Xai => "https://api.x.ai/v1",
+            Provider::LmStudio => "http://localhost:1234/v1",
+            Provider::Vllm => "http://localhost:8000/v1",
+        }
+    }
+
+    fn key_envs(self) -> &'static [&'static str] {
+        match self {
+            Provider::OpenAi => &["OPENAI_API_KEY"],
+            Provider::Anthropic => &["ANTHROPIC_API_KEY"],
+            Provider::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            Provider::Ollama | Provider::LmStudio | Provider::Vllm => &[],
+            Provider::OpenRouter => &["OPENROUTER_API_KEY"],
+            Provider::Groq => &["GROQ_API_KEY"],
+            Provider::Deepseek => &["DEEPSEEK_API_KEY"],
+            Provider::Together => &["TOGETHER_API_KEY"],
+            Provider::Mistral => &["MISTRAL_API_KEY"],
+            Provider::Xai => &["XAI_API_KEY"],
+        }
+    }
+
+    /// Local servers run without an API key and cost nothing.
+    pub fn is_local(self) -> bool {
+        matches!(self, Provider::Ollama | Provider::LmStudio | Provider::Vllm)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::OpenAi => "openai-compatible",
+            Provider::Anthropic => "anthropic",
+            Provider::Gemini => "gemini",
+            Provider::Ollama => "ollama",
+            Provider::OpenRouter => "openrouter",
+            Provider::Groq => "groq",
+            Provider::Deepseek => "deepseek",
+            Provider::Together => "together",
+            Provider::Mistral => "mistral",
+            Provider::Xai => "xai",
+            Provider::LmStudio => "lmstudio",
+            Provider::Vllm => "vllm",
         }
     }
 }
@@ -48,6 +111,8 @@ pub struct AiClient {
     max_tokens: u32,
     retries: u32,
     http: Client,
+    input_tokens: AtomicU64,
+    output_tokens: AtomicU64,
 }
 
 impl AiClient {
@@ -74,6 +139,8 @@ impl AiClient {
             max_tokens: cfg.max_output_tokens,
             retries: cfg.retries,
             http,
+            input_tokens: AtomicU64::new(0),
+            output_tokens: AtomicU64::new(0),
         })
     }
 
@@ -82,12 +149,35 @@ impl AiClient {
     }
 
     pub fn provider_name(&self) -> &'static str {
-        match self.provider {
-            Provider::OpenAi => "openai-compatible",
-            Provider::Anthropic => "anthropic",
-            Provider::Gemini => "gemini",
-            Provider::Ollama => "ollama",
-        }
+        self.provider.label()
+    }
+
+    /// Input and output tokens reported by the API during this run.
+    pub fn usage(&self) -> (u64, u64) {
+        (
+            self.input_tokens.load(Ordering::Relaxed),
+            self.output_tokens.load(Ordering::Relaxed),
+        )
+    }
+
+    fn record_usage(&self, body: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(body) else {
+            return;
+        };
+        let usage = &value["usage"];
+        let (input, output) = match self.provider {
+            Provider::Anthropic => (
+                usage["input_tokens"].as_u64().unwrap_or(0)
+                    + usage["cache_read_input_tokens"].as_u64().unwrap_or(0),
+                usage["output_tokens"].as_u64().unwrap_or(0),
+            ),
+            _ => (
+                usage["prompt_tokens"].as_u64().unwrap_or(0),
+                usage["completion_tokens"].as_u64().unwrap_or(0),
+            ),
+        };
+        self.input_tokens.fetch_add(input, Ordering::Relaxed);
+        self.output_tokens.fetch_add(output, Ordering::Relaxed);
     }
 
     pub fn describe(&self) -> String {
@@ -169,10 +259,12 @@ impl AiClient {
             let body = response.text().unwrap_or_default();
 
             if status.is_success() {
-                return match self.provider {
+                let text = match self.provider {
                     Provider::Anthropic => parse_anthropic(&body),
                     _ => parse_openai(&body),
-                };
+                }?;
+                self.record_usage(&body);
+                return Ok(text);
             }
 
             let retryable = status.as_u16() == 429 || status.is_server_error();
@@ -209,12 +301,7 @@ fn resolve_api_key(cfg: &AiConfig, provider: Provider) -> Result<String> {
             }
         }
     }
-    let candidates: &[&str] = match provider {
-        Provider::OpenAi => &["OPENAI_API_KEY"],
-        Provider::Anthropic => &["ANTHROPIC_API_KEY"],
-        Provider::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-        Provider::Ollama => &[],
-    };
+    let candidates = provider.key_envs();
     for name in candidates {
         if let Ok(value) = std::env::var(name) {
             if !value.trim().is_empty() {
@@ -222,7 +309,7 @@ fn resolve_api_key(cfg: &AiConfig, provider: Provider) -> Result<String> {
             }
         }
     }
-    if provider == Provider::Ollama {
+    if provider.is_local() {
         return Ok(String::new());
     }
     bail!(
@@ -285,6 +372,19 @@ mod tests {
         assert_eq!(Provider::parse("openai").unwrap(), Provider::OpenAi);
         assert_eq!(Provider::parse("Claude").unwrap(), Provider::Anthropic);
         assert!(Provider::parse("nope").is_err());
+    }
+
+    #[test]
+    fn provider_presets() {
+        assert_eq!(Provider::parse("openrouter").unwrap(), Provider::OpenRouter);
+        assert_eq!(Provider::parse("Groq").unwrap(), Provider::Groq);
+        assert_eq!(Provider::parse("lm-studio").unwrap(), Provider::LmStudio);
+        assert!(Provider::parse("lmstudio").unwrap().is_local());
+        assert_eq!(
+            Provider::parse("vllm").unwrap().default_base_url(),
+            "http://localhost:8000/v1"
+        );
+        assert!(!Provider::parse("deepseek").unwrap().is_local());
     }
 
     #[test]

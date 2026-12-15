@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path};
@@ -12,7 +12,7 @@ use std::path::{Component, Path};
 use crate::config::Config;
 use crate::secrets::{PathClass, SecretFilter};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileDoc {
     pub rel_path: String,
     pub chars: usize,
@@ -20,19 +20,19 @@ pub struct FileDoc {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExcludedFile {
     pub path: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RedactedFile {
     pub path: String,
     pub counts: BTreeMap<String, usize>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanReport {
     pub root: String,
     pub files: Vec<FileDoc>,
@@ -149,12 +149,7 @@ pub fn scan(root: &Path, cfg: &Config) -> Result<ScanReport> {
             continue;
         }
 
-        if !cfg.scan.focus.is_empty()
-            && !cfg
-                .scan
-                .focus
-                .iter()
-                .any(|f| rel_str.starts_with(f) || rel_str.contains(f))
+        if !cfg.scan.focus.is_empty() && !cfg.scan.focus.iter().any(|f| matches_focus(&rel_str, f))
         {
             report.excluded.push(ExcludedFile {
                 path: rel_str,
@@ -252,6 +247,35 @@ pub fn scan(root: &Path, cfg: &Config) -> Result<ScanReport> {
     Ok(report)
 }
 
+/// A focus entry matches a file when it is a path prefix, a whole path
+/// segment, or the start of the file name. So `--focus auth` matches
+/// `src/auth/login.rs` but `--focus ui` does not match `build/output.txt`.
+fn matches_focus(rel: &str, focus: &str) -> bool {
+    let focus = focus.trim_end_matches('/');
+    if focus.is_empty() {
+        return true;
+    }
+    if rel == focus {
+        return true;
+    }
+    if let Some(rest) = rel.strip_prefix(focus) {
+        if rest.starts_with('/') {
+            return true;
+        }
+    }
+    if rel.split('/').any(|segment| segment == focus) {
+        return true;
+    }
+    if !focus.contains('/') {
+        if let Some(name) = rel.rsplit('/').next() {
+            if name.starts_with(focus) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn looks_binary(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(8000)];
     if sample.contains(&0) {
@@ -310,5 +334,15 @@ mod tests {
 
         assert!(report.redacted.iter().any(|r| r.path == ".env"));
         assert!(report.excluded.iter().any(|e| e.path == "id_rsa"));
+    }
+
+    #[test]
+    fn focus_matching_is_segment_aware() {
+        assert!(matches_focus("src/auth/login.rs", "auth"));
+        assert!(matches_focus("src/auth/login.rs", "src/auth"));
+        assert!(matches_focus("auth.rs", "auth"));
+        assert!(matches_focus("README.md", "README"));
+        assert!(matches_focus("public/ui/app.js", "ui"));
+        assert!(!matches_focus("build/output.txt", "ui"));
     }
 }

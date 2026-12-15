@@ -13,7 +13,7 @@ use crate::config::Config;
 use crate::scan::{FileDoc, ScanReport};
 use crate::util::{estimate_tokens, extract_json, short_hash, truncate_chars};
 
-const PROMPT_VERSION: &str = "rebuild-v1";
+const PROMPT_VERSION: &str = "rebuild-v2";
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct FileSummary {
@@ -74,6 +74,22 @@ struct Outline {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct QuizItem {
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub answer_md: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct GlossaryEntry {
+    #[serde(default)]
+    pub term: String,
+    #[serde(default)]
+    pub definition_md: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct StepContent {
     #[serde(default)]
     pub goal_md: String,
@@ -87,17 +103,24 @@ pub struct StepContent {
     pub checkpoint_md: String,
     #[serde(default)]
     pub pitfalls_md: String,
+    #[serde(default)]
+    pub quiz: Vec<QuizItem>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GeneratedStep {
     pub spec: StepSpec,
     pub content: StepContent,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Analysis {
+    #[serde(default)]
     pub architecture: Architecture,
+    #[serde(default)]
     pub steps: Vec<GeneratedStep>,
+    #[serde(default)]
+    pub glossary: Vec<GlossaryEntry>,
 }
 
 pub struct Pipeline<'a> {
@@ -149,9 +172,18 @@ impl<'a> Pipeline<'a> {
                 content,
             });
         }
+        eprintln!("[*] Writing the glossary...");
+        let glossary = match self.glossary(&architecture, &summaries, &specs) {
+            Ok(glossary) => glossary,
+            Err(err) => {
+                eprintln!("  ! glossary skipped: {err:#}");
+                Vec::new()
+            }
+        };
         Ok(Analysis {
             architecture,
             steps,
+            glossary,
         })
     }
 
@@ -412,7 +444,9 @@ impl<'a> Pipeline<'a> {
              \"setup_md\":\"markdown: commands to run, packages to install, files to create, config with placeholders\",\
              \"code_md\":\"markdown: the code to write, in small pieces, each with a file path and an explanation. Use the original only as a reference and simplify where teaching benefits\",\
              \"checkpoint_md\":\"markdown: how to verify this step works, expected output, tests to run\",\
-             \"pitfalls_md\":\"markdown: common mistakes and how to fix them\"}}",
+             \"pitfalls_md\":\"markdown: common mistakes and how to fix them\",\
+             \"quiz\":[{{\"question\":\"a short self-check question\",\"answer_md\":\"markdown: the answer, with a brief explanation\"}}]}}\n\n\
+             Add 2-3 quiz questions that check real understanding, not trivia.",
             arch.app_name,
             truncate_chars(&arch.overview_md, 4000),
             spec.title,
@@ -439,7 +473,59 @@ impl<'a> Pipeline<'a> {
                 *field = empty.to_string();
             }
         }
+        content
+            .quiz
+            .retain(|q| !q.question.trim().is_empty() && !q.answer_md.trim().is_empty());
         Ok(content)
+    }
+
+    // ---------------------------------------------------------------- glossary
+
+    fn glossary(
+        &self,
+        arch: &Architecture,
+        summaries: &[FileSummary],
+        specs: &[StepSpec],
+    ) -> Result<Vec<GlossaryEntry>> {
+        let mut seen = HashSet::new();
+        let mut concepts: Vec<String> = Vec::new();
+        let all_concepts = specs
+            .iter()
+            .flat_map(|s| s.concepts.iter())
+            .chain(summaries.iter().flat_map(|s| s.concepts.iter()));
+        for concept in all_concepts {
+            let concept = concept.trim();
+            if !concept.is_empty() && seen.insert(concept.to_ascii_lowercase()) {
+                concepts.push(concept.to_string());
+            }
+        }
+        if concepts.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let system = "You are a teacher writing the glossary of a hands-on programming course. \
+            Define each term plainly, as if the reader has never seen it, and add a tiny example \
+            when it helps. Reply with JSON only.";
+        let user = format!(
+            "## The app\n{}\n\n{}\n\n## Concepts used in the guide\n{}\n\n## Task\nWrite a short \
+             glossary of the terms a beginner needs for this app: one or two sentences each, a tiny \
+             example when useful. Keep it under 25 entries and skip trivial terms.\n\n\
+             Return JSON exactly like:\n\
+             {{\"entries\":[{{\"term\":\"the term\",\"definition_md\":\"markdown definition\"}}]}}",
+            arch.app_name,
+            truncate_chars(&arch.overview_md, 3000),
+            concepts.join(", ")
+        );
+
+        #[derive(Deserialize)]
+        struct Glossary {
+            #[serde(default)]
+            entries: Vec<GlossaryEntry>,
+        }
+        let parsed: Glossary = self.ask_json("write the glossary", system, &user)?;
+        let mut entries = parsed.entries;
+        entries.retain(|e| !e.term.trim().is_empty() && !e.definition_md.trim().is_empty());
+        Ok(entries)
     }
 
     fn excerpts(&self, paths: &[String], budget: usize) -> String {

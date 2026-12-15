@@ -70,7 +70,7 @@ user config dir instead.
 
 ```toml
 [ai]
-provider = "openai"        # openai | anthropic | gemini | ollama
+provider = "openai"        # protocol or preset, see below
 model    = "gpt-4o-mini"
 api_key_env = "OPENAI_API_KEY"
 # base_url = "https://api.openai.com/v1"   # any OpenAI-compatible endpoint
@@ -83,14 +83,29 @@ max_file_bytes = 200000
 env_allowlist = ["NODE_ENV", "PORT"]
 ```
 
-`provider = "ollama"` points at `http://localhost:11434/v1` and needs no key, so the whole
-analysis can run locally if your model is big enough.
+`provider` accepts a protocol (`openai`, `anthropic`, `gemini`, `ollama`) or a
+preset with a built-in endpoint and key variable: `openrouter`, `groq`,
+`deepseek`, `together`, `mistral`, `xai`, `lmstudio`, `vllm`. Local servers
+(`ollama`, `lmstudio`, `vllm`) need no key, so the whole analysis can run
+locally if your model is big enough.
 
 ### API keys
 
 The key is resolved from, in order: `ai.api_key`, `ai.api_key_env`, then the provider's
 standard environment variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-`GEMINI_API_KEY`/`GOOGLE_API_KEY`). Ollama needs none.
+`GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, …). Local
+providers need none.
+
+The confirmation prompt shows a rough cost estimate based on the scanned text and the
+model, and the run ends with the actual token usage and cost. Prices for unknown models
+can be supplied with `ai.input_price_per_mtok` / `ai.output_price_per_mtok`.
+
+### Focus presets
+
+`--focus` (and `scan.focus` in the config) takes paths or preset names. Presets expand to
+a list of common paths: `backend`, `frontend`, `ui`, `tests`, `docs`, `data`. A value that
+looks like a path (contains `/`, starts with `.`, or exists in the project) is used
+literally. Add your own with `[scan.focus_presets]` in the config.
 
 ## Secret filtering
 
@@ -121,33 +136,45 @@ guide/
   index.html        # self-contained site: tabs, steps, checkboxes, progress (localStorage)
   steps/01-....md   # the same content as Markdown
   architecture.md
+  glossary.md       # terms used across the guide
+  analysis.json     # everything needed to re-render with `rebuild update`
   report.json       # what was included, excluded and redacted
 ```
 
 The site works offline: inline CSS/JS, no fonts or scripts from the network. Tabs switch
-between Guide / Architecture / Codebase / Report, each step has Why/Setup/Code/Checkpoint/
-Pitfalls tabs, and completed steps are remembered in the browser.
+between Guide / Glossary / Architecture / Codebase / Report, each step has
+Why/Setup/Code/Checkpoint/Pitfalls tabs plus a self-check quiz, code blocks are highlighted
+by a small built-in tokenizer, and completed steps are remembered in the browser. Progress
+can be exported to JSON, imported again, and the whole guide can be printed or saved as
+PDF.
 
 ## CLI
 
 ```
 rebuild [PATH] [OPTIONS]      generate a guide (default path: .)
 rebuild scan <PATH>          secret-filtering report only
+rebuild update [GUIDE_DIR]   re-render a guide from analysis.json (no AI calls)
 rebuild init [--force]       write a config.toml template
 
 Options:
   --out <DIR>         output directory
   --config <FILE>     config file
-  --provider <NAME>   openai | anthropic | gemini | ollama
+  --provider <NAME>   protocol or preset (openai, anthropic, gemini, ollama,
+                      openrouter, groq, deepseek, together, mistral, xai,
+                      lmstudio, vllm)
   --model <NAME>
   --base-url <URL>    OpenAI-compatible endpoint
-  --focus <PATH>      only analyze these paths (repeatable)
+  --focus <PATH>      only analyze these paths or presets (repeatable)
   --max-steps <N>
   --yes               don't ask for confirmation
   --dry-run           scan only, no AI
   --no-browser
   --verbose
 ```
+
+`rebuild update` reads the `analysis.json` written by an earlier run and rebuilds the
+Markdown and `index.html` from it. It is free, and useful after tweaking the guide
+rendering or editing the saved analysis by hand.
 
 ## How the analysis works
 
@@ -157,8 +184,11 @@ Options:
 3. **Architecture** – modules, data flow, external services, tech stack.
 4. **Outline** – a learning path ordered by build dependency, not file order.
 5. **Step chapters** – each step gets concepts, setup commands, annotated code,
-   a checkpoint and pitfalls.
-6. **Rendering** – Markdown to HTML, assembled into the static site.
+   a checkpoint, pitfalls and a short quiz.
+6. **Glossary** – the concepts collected from the summaries and steps are defined
+   in plain language.
+7. **Rendering** – Markdown to HTML with syntax highlighting, assembled into the
+   static site.
 
 Responses are cached in the user cache dir keyed by a prompt hash, so reruns are free
 and an interrupted run resumes where it stopped.
@@ -181,5 +211,5 @@ cargo run --example sample_guide   # generate a demo guide with fake data
   the guide is only as good as those summaries.
 - The AI can make mistakes. The original code is included as reference in each step, so
   you can always compare.
-- Code highlighting is basic (styled code blocks, no tokenizer).
+- Syntax highlighting is approximate: a small built-in tokenizer, not a full parser.
 - Generated guides are static HTML; there is no interactive shell or embedded editor.

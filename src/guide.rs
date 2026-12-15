@@ -1,10 +1,12 @@
 //! Rendering the guide: Markdown to HTML and the static self-contained site.
 
 use anyhow::{Context, Result};
-use pulldown_cmark::{html, Event, Options, Parser};
+use pulldown_cmark::{html, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
+use crate::highlight::highlight;
 use crate::pipeline::{Analysis, GeneratedStep};
 use crate::scan::ScanReport;
 use crate::util::{escape_html, human_bytes, short_hash, slugify, today_iso};
@@ -19,15 +21,50 @@ pub fn md_to_html(md: &str) -> String {
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_FOOTNOTES);
 
-    // Drop raw HTML from the model so the generated page cannot execute
-    // anything unexpected. Turning it into text makes the renderer escape it.
-    let parser = Parser::new_ext(md, options).map(|event| match event {
-        Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
-        other => other,
-    });
-
+    // Raw HTML from the model is turned into text so the generated page
+    // cannot execute anything unexpected. Code blocks are collected and
+    // highlighted separately.
+    let parser = Parser::new_ext(md, options);
     let mut out = String::new();
-    html::push_html(&mut out, parser);
+    let mut code: Option<(String, String)> = None;
+
+    for event in parser {
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let lang = match kind {
+                    CodeBlockKind::Fenced(info) => {
+                        info.split_whitespace().next().unwrap_or("").to_string()
+                    }
+                    CodeBlockKind::Indented => String::new(),
+                };
+                code = Some((lang, String::new()));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((lang, text)) = code.take() {
+                    out.push_str("<pre><code");
+                    if !lang.is_empty() {
+                        out.push_str(&format!(" class=\"language-{}\"", escape_html(&lang)));
+                    }
+                    out.push('>');
+                    out.push_str(&highlight(&text, &lang));
+                    out.push_str("</code></pre>\n");
+                }
+            }
+            Event::Text(text) if code.is_some() => {
+                if let Some((_, buffer)) = code.as_mut() {
+                    buffer.push_str(&text);
+                }
+            }
+            Event::Html(text) | Event::InlineHtml(text) => {
+                html::push_html(&mut out, std::iter::once(Event::Text(text)));
+            }
+            other => {
+                if code.is_none() {
+                    html::push_html(&mut out, std::iter::once(other));
+                }
+            }
+        }
+    }
     out
 }
 
@@ -42,6 +79,11 @@ fn strip_leading_h1(md: &str) -> &str {
     }
 }
 
+struct QuizView {
+    question: String,
+    answer_html: String,
+}
+
 struct StepView {
     id: String,
     title: String,
@@ -54,6 +96,7 @@ struct StepView {
     code_html: String,
     checkpoint_html: String,
     pitfalls_html: String,
+    quiz: Vec<QuizView>,
 }
 
 impl StepView {
@@ -74,7 +117,42 @@ impl StepView {
             code_html: md_to_html(&step.content.code_md),
             checkpoint_html: md_to_html(&step.content.checkpoint_md),
             pitfalls_html: md_to_html(&step.content.pitfalls_md),
+            quiz: step
+                .content
+                .quiz
+                .iter()
+                .filter(|q| !q.question.trim().is_empty() && !q.answer_md.trim().is_empty())
+                .map(|q| QuizView {
+                    question: q.question.clone(),
+                    answer_html: md_to_html(&q.answer_md),
+                })
+                .collect(),
         }
+    }
+}
+
+/// The analysis of one run, saved next to the guide so it can be re-rendered
+/// later without calling the AI again (`rebuild update`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedGuide {
+    pub root: String,
+    pub model: String,
+    #[serde(default)]
+    pub analysis: Analysis,
+    #[serde(default)]
+    pub scan: ScanReport,
+}
+
+impl SavedGuide {
+    pub fn load(dir: &Path) -> Result<Self> {
+        let path = dir.join("analysis.json");
+        let text = std::fs::read_to_string(&path).with_context(|| {
+            format!(
+                "reading {} (pass the output directory of an earlier run)",
+                path.display()
+            )
+        })?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
     }
 }
 
@@ -116,6 +194,19 @@ pub fn write_guide(
         write_markdown(out_dir, analysis, &steps)?;
     }
 
+    // Keep everything needed to re-render this guide without the AI.
+    let saved = SavedGuide {
+        root: root.display().to_string(),
+        model: model.to_string(),
+        analysis: analysis.clone(),
+        scan: scan.clone(),
+    };
+    std::fs::write(
+        out_dir.join("analysis.json"),
+        serde_json::to_string_pretty(&saved)?,
+    )
+    .context("writing analysis.json")?;
+
     let report = serde_json::json!({
         "generated_at": generated,
         "root": root.display().to_string(),
@@ -152,15 +243,14 @@ pub fn write_guide(
         escape_html(&app_name)
     ));
     html.push_str("<nav class=\"main-tabs\">\n");
-    for (index, (key, label)) in [
-        ("guide", "Guide"),
-        ("architecture", "Architecture"),
-        ("codebase", "Codebase"),
-        ("report", "Report"),
-    ]
-    .iter()
-    .enumerate()
-    {
+    let mut main_tabs: Vec<(&str, &str)> = vec![("guide", "Guide")];
+    if !analysis.glossary.is_empty() {
+        main_tabs.push(("glossary", "Glossary"));
+    }
+    main_tabs.push(("architecture", "Architecture"));
+    main_tabs.push(("codebase", "Codebase"));
+    main_tabs.push(("report", "Report"));
+    for (index, (key, label)) in main_tabs.iter().enumerate() {
         html.push_str(&format!(
             "<button class=\"main-tab{}\" data-main-tab=\"{}\">{}</button>\n",
             if index == 0 { " active" } else { "" },
@@ -170,6 +260,12 @@ pub fn write_guide(
     }
     html.push_str("</nav>\n");
     html.push_str("<div class=\"progress-wrap\">\n<div class=\"progress-track\"><div id=\"progress-bar\"></div></div>\n<span id=\"progress-label\">0%</span>\n</div>\n");
+    html.push_str("<button id=\"export-progress\" class=\"icon-btn\" type=\"button\" title=\"Download your progress as JSON\">Export</button>\n");
+    html.push_str("<button id=\"import-progress\" class=\"icon-btn\" type=\"button\" title=\"Load progress from a JSON file\">Import</button>\n");
+    html.push_str(
+        "<input id=\"import-file\" type=\"file\" accept=\"application/json,.json\" hidden>\n",
+    );
+    html.push_str("<button id=\"print-guide\" class=\"icon-btn\" type=\"button\" title=\"Print or save as PDF\">PDF</button>\n");
     html.push_str("<button id=\"theme-toggle\" class=\"icon-btn\" type=\"button\" title=\"Toggle theme\">Theme</button>\n");
     html.push_str("</header>\n");
 
@@ -193,6 +289,11 @@ pub fn write_guide(
         }
     }
     html.push_str("<div class=\"nav-phase\">Reference</div>\n");
+    if !analysis.glossary.is_empty() {
+        html.push_str(
+            "<a class=\"nav-link\" href=\"#glossary\" data-goto=\"glossary\">Glossary</a>\n",
+        );
+    }
     html.push_str("<a class=\"nav-link\" href=\"#architecture\" data-goto=\"architecture\">Architecture</a>\n");
     html.push_str(
         "<a class=\"nav-link\" href=\"#codebase\" data-goto=\"codebase\">Codebase map</a>\n",
@@ -250,6 +351,20 @@ pub fn write_guide(
         html.push_str(&render_step(step));
     }
     html.push_str("</section>\n");
+
+    // Glossary panel -------------------------------------------------------
+    if !analysis.glossary.is_empty() {
+        html.push_str("<section class=\"main-panel\" data-main-panel=\"glossary\" hidden>\n");
+        html.push_str("<div class=\"card\" id=\"glossary\">\n<h2>Glossary</h2>\n<p class=\"muted small\">Terms used across the guide, in plain language.</p>\n<dl class=\"glossary\">\n");
+        for entry in &analysis.glossary {
+            html.push_str(&format!(
+                "<dt>{}</dt>\n<dd class=\"md\">{}</dd>\n",
+                escape_html(&entry.term),
+                md_to_html(&entry.definition_md)
+            ));
+        }
+        html.push_str("</dl>\n</div>\n</section>\n");
+    }
 
     // Architecture panel ----------------------------------------------------
     html.push_str("<section class=\"main-panel\" data-main-panel=\"architecture\" hidden>\n");
@@ -371,13 +486,16 @@ fn render_step(step: &StepView) -> String {
     }
     out.push_str("</div>\n</div>\n");
 
-    let tabs = [
+    let mut tabs = vec![
         ("why", "Why & concepts"),
         ("setup", "Setup"),
         ("code", "Code"),
         ("check", "Checkpoint"),
         ("pitfalls", "Pitfalls"),
     ];
+    if !step.quiz.is_empty() {
+        tabs.push(("quiz", "Quiz"));
+    }
     out.push_str("<div class=\"step-tabs\">\n");
     for (index, (key, label)) in tabs.iter().enumerate() {
         out.push_str(&format!(
@@ -389,13 +507,25 @@ fn render_step(step: &StepView) -> String {
     }
     out.push_str("</div>\n<div class=\"step-panels\">\n");
 
-    let panels = [
+    let mut panels = vec![
         ("why", format!("{}{}", step.goal_html, step.concepts_html)),
         ("setup", step.setup_html.clone()),
         ("code", step.code_html.clone()),
         ("check", step.checkpoint_html.clone()),
         ("pitfalls", step.pitfalls_html.clone()),
     ];
+    if !step.quiz.is_empty() {
+        let mut quiz = String::new();
+        for (index, item) in step.quiz.iter().enumerate() {
+            quiz.push_str(&format!(
+                "<details class=\"quiz\"><summary><span class=\"quiz-num\">Q{}</span> {}</summary><div class=\"md quiz-answer\">{}</div></details>\n",
+                index + 1,
+                escape_html(&item.question),
+                item.answer_html
+            ));
+        }
+        panels.push(("quiz", quiz));
+    }
     for (index, (key, content)) in panels.iter().enumerate() {
         out.push_str(&format!(
             "<div class=\"step-panel{}\" data-panel=\"{}\"><div class=\"md\">{}</div></div>\n",
@@ -422,8 +552,25 @@ fn write_markdown(out_dir: &Path, analysis: &Analysis, steps: &[StepView]) -> Re
     std::fs::create_dir_all(&steps_dir).context("creating steps directory")?;
     for (step, view) in analysis.steps.iter().zip(steps.iter()) {
         let content = &step.content;
+        let mut quiz = String::new();
+        for (index, item) in content.quiz.iter().enumerate() {
+            if item.question.trim().is_empty() || item.answer_md.trim().is_empty() {
+                continue;
+            }
+            quiz.push_str(&format!(
+                "{}. **{}**\n\n   {}\n\n",
+                index + 1,
+                item.question.trim(),
+                item.answer_md.trim().replace('\n', "\n   ")
+            ));
+        }
+        let quiz_section = if quiz.is_empty() {
+            String::new()
+        } else {
+            format!("## Check yourself\n\n{quiz}")
+        };
         let md = format!(
-            "# {} · {}\n\n**Phase:** {}\n\n## Goal\n\n{}\n\n## Concepts\n\n{}\n\n## Setup\n\n{}\n\n## Build\n\n{}\n\n## Checkpoint\n\n{}\n\n## Pitfalls\n\n{}\n",
+            "# {} · {}\n\n**Phase:** {}\n\n## Goal\n\n{}\n\n## Concepts\n\n{}\n\n## Setup\n\n{}\n\n## Build\n\n{}\n\n## Checkpoint\n\n{}\n\n## Pitfalls\n\n{}{}",
             step.spec.id,
             step.spec.title,
             view.phase,
@@ -432,7 +579,8 @@ fn write_markdown(out_dir: &Path, analysis: &Analysis, steps: &[StepView]) -> Re
             content.setup_md,
             content.code_md,
             content.checkpoint_md,
-            content.pitfalls_md
+            content.pitfalls_md,
+            quiz_section
         );
         let path = steps_dir.join(format!("{}-{}.md", step.spec.id, slugify(&step.spec.title)));
         std::fs::write(&path, md).with_context(|| format!("writing {}", path.display()))?;
@@ -445,6 +593,14 @@ fn write_markdown(out_dir: &Path, analysis: &Analysis, steps: &[StepView]) -> Re
     );
     std::fs::write(out_dir.join("architecture.md"), architecture)
         .context("writing architecture.md")?;
+
+    if !analysis.glossary.is_empty() {
+        let mut glossary = String::from("# Glossary\n\n");
+        for entry in &analysis.glossary {
+            glossary.push_str(&format!("## {}\n\n{}\n\n", entry.term, entry.definition_md));
+        }
+        std::fs::write(out_dir.join("glossary.md"), glossary).context("writing glossary.md")?;
+    }
     Ok(())
 }
 
@@ -504,7 +660,7 @@ mod tests {
                     phase: "Setup".into(),
                     goal: "Install things".into(),
                     files: vec!["src/main.rs".into()],
-                    concepts: vec![],
+                    concepts: vec!["cargo".into()],
                 },
                 content: StepContent {
                     goal_md: "Goal text".into(),
@@ -513,7 +669,15 @@ mod tests {
                     code_md: "```rust\nfn main() {}\n```".into(),
                     checkpoint_md: "It runs".into(),
                     pitfalls_md: "None".into(),
+                    quiz: vec![crate::pipeline::QuizItem {
+                        question: "What does cargo do?".into(),
+                        answer_md: "It builds and runs Rust projects.".into(),
+                    }],
                 },
+            }],
+            glossary: vec![crate::pipeline::GlossaryEntry {
+                term: "Cargo".into(),
+                definition_md: "Rust's build tool and package manager.".into(),
             }],
         };
         let cfg = Config::default();
@@ -538,8 +702,36 @@ mod tests {
         assert!(html.contains("private key"));
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("data-panel=\"code\""));
+        assert!(html.contains("data-panel=\"quiz\""));
+        assert!(html.contains("What does cargo do?"));
+        assert!(html.contains("data-main-panel=\"glossary\""));
+        assert!(html.contains("Rust's build tool"));
+        assert!(html.contains("id=\"export-progress\""));
         assert!(out.join("steps/01-set-up.md").exists());
+        assert!(out.join("glossary.md").exists());
         assert!(out.join("report.json").exists());
+        assert!(out.join("analysis.json").exists());
         assert!(out.join("index.html").exists());
+
+        // The saved analysis can be loaded again for `rebuild update`.
+        let saved = SavedGuide::load(&out).unwrap();
+        assert_eq!(saved.model, "test-model");
+        assert_eq!(saved.analysis.steps.len(), 1);
+        assert_eq!(saved.scan.files.len(), 1);
+    }
+
+    #[test]
+    fn code_blocks_are_highlighted() {
+        let html = md_to_html("```rust\nlet x: u32 = 42;\n```\n");
+        assert!(html.contains("class=\"language-rust\""));
+        assert!(html.contains("tok-kw"));
+        assert!(html.contains("tok-num"));
+    }
+
+    #[test]
+    fn plain_code_blocks_stay_plain() {
+        let html = md_to_html("```\nno language here\n```\n");
+        assert!(html.contains("<pre><code>"));
+        assert!(!html.contains("<span"));
     }
 }

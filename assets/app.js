@@ -78,6 +78,59 @@
   });
   refreshProgress();
 
+  // ------------------------------------------------- export/import progress
+  const exportBtn = document.getElementById("export-progress");
+  const importBtn = document.getElementById("import-progress");
+  const importFile = document.getElementById("import-file");
+
+  if (exportBtn) {
+    exportBtn.addEventListener("click", () => {
+      const done = boxes.filter((b) => b.checked).map((b) => b.dataset.check);
+      const payload = {
+        guide: guideId,
+        exported: new Date().toISOString(),
+        done: done,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rebuild-progress-" + guideId + ".json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    });
+  }
+
+  if (importBtn && importFile) {
+    importBtn.addEventListener("click", () => importFile.click());
+    importFile.addEventListener("change", async () => {
+      const file = importFile.files && importFile.files[0];
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        const done = new Set(Array.isArray(data.done) ? data.done : []);
+        boxes.forEach((box) => {
+          box.checked = done.has(box.dataset.check);
+          store.setItem(
+            guideId + ":" + box.dataset.check,
+            box.checked ? "1" : "0"
+          );
+        });
+        refreshProgress();
+      } catch (err) {
+        alert("Could not read that progress file.");
+      }
+      importFile.value = "";
+    });
+  }
+
+  const printBtn = document.getElementById("print-guide");
+  if (printBtn) printBtn.addEventListener("click", () => window.print());
+
   // ----------------------------------------------------------- copy code
   document.querySelectorAll("pre").forEach((pre) => {
     const btn = document.createElement("button");

@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE: &str = "config.toml";
@@ -42,6 +43,10 @@ pub struct AiConfig {
     pub max_output_tokens: u32,
     pub request_timeout_secs: u64,
     pub retries: u32,
+    /// Optional price overrides in USD per million tokens (used when the
+    /// model is not in the built-in price table).
+    pub input_price_per_mtok: Option<f64>,
+    pub output_price_per_mtok: Option<f64>,
 }
 
 impl Default for AiConfig {
@@ -56,6 +61,8 @@ impl Default for AiConfig {
             max_output_tokens: 8000,
             request_timeout_secs: 180,
             retries: 3,
+            input_price_per_mtok: None,
+            output_price_per_mtok: None,
         }
     }
 }
@@ -65,9 +72,80 @@ impl Default for AiConfig {
 pub struct ScanConfig {
     pub exclude: Vec<String>,
     pub focus: Vec<String>,
+    /// Named groups of paths for `--focus` / `scan.focus`.
+    #[serde(
+        default = "default_focus_presets",
+        deserialize_with = "merge_focus_presets"
+    )]
+    pub focus_presets: BTreeMap<String, Vec<String>>,
     pub max_file_bytes: u64,
     pub max_total_chars: usize,
     pub chunk_chars: usize,
+}
+
+fn default_focus_presets() -> BTreeMap<String, Vec<String>> {
+    let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let frontend = list(&[
+        "frontend",
+        "client",
+        "web",
+        "src/components",
+        "src/pages",
+        "src/views",
+        "src/hooks",
+        "src/styles",
+        "public",
+        "static",
+        "templates",
+        "index.html",
+    ]);
+    let mut presets = BTreeMap::new();
+    presets.insert(
+        "backend".to_string(),
+        list(&[
+            "server",
+            "api",
+            "backend",
+            "src/api",
+            "src/server",
+            "src/routes",
+            "src/models",
+            "src/db",
+            "src/services",
+            "src/handlers",
+            "src/controllers",
+            "cmd",
+            "internal",
+            "pkg",
+            "migrations",
+        ]),
+    );
+    presets.insert("frontend".to_string(), frontend.clone());
+    presets.insert("ui".to_string(), frontend);
+    presets.insert(
+        "tests".to_string(),
+        list(&["tests", "test", "__tests__", "spec", "e2e", "src/test"]),
+    );
+    presets.insert(
+        "docs".to_string(),
+        list(&["docs", "README", "CHANGELOG", "CONTRIBUTING"]),
+    );
+    presets.insert(
+        "data".to_string(),
+        list(&["migrations", "schema", "db", "models", "prisma", "sql"]),
+    );
+    presets
+}
+
+/// Custom presets extend the built-in ones instead of replacing them.
+fn merge_focus_presets<'de, D>(deserializer: D) -> Result<BTreeMap<String, Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let custom = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
+    let mut merged = default_focus_presets();
+    merged.extend(custom);
+    Ok(merged)
 }
 
 impl Default for ScanConfig {
@@ -93,10 +171,41 @@ impl Default for ScanConfig {
             .map(|s| s.to_string())
             .collect(),
             focus: Vec::new(),
+            focus_presets: default_focus_presets(),
             max_file_bytes: 200_000,
             max_total_chars: 1_500_000,
             chunk_chars: 120_000,
         }
+    }
+}
+
+impl ScanConfig {
+    /// Expand preset names in `values` into their paths. A value that looks
+    /// like a path (contains a separator, starts with `.`, or exists in the
+    /// project) is always kept literally.
+    pub fn expand_focus(&self, root: &Path, values: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for value in values {
+            let literal = value.starts_with('.')
+                || value.contains('/')
+                || value.contains('\\')
+                || root.join(value).exists();
+            let preset = if literal {
+                None
+            } else {
+                self.focus_presets.get(value)
+            };
+            let expanded: Vec<String> = match preset {
+                Some(paths) => paths.clone(),
+                None => vec![value.clone()],
+            };
+            for path in expanded {
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -201,5 +310,32 @@ mod tests {
         assert_eq!(cfg.ai.model, "x");
         assert_eq!(cfg.ai.provider, "openai");
         assert_eq!(cfg.scan.max_file_bytes, 200_000);
+    }
+
+    #[test]
+    fn focus_presets_expand() {
+        let cfg = Config::default();
+        let root = Path::new("/definitely/not/a/real/path");
+        let expanded = cfg
+            .scan
+            .expand_focus(root, &["frontend".to_string(), "src/extra".to_string()]);
+        assert!(expanded.iter().any(|p| p == "src/components"));
+        assert!(expanded.iter().any(|p| p == "src/extra"));
+    }
+
+    #[test]
+    fn a_real_path_wins_over_a_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("frontend")).unwrap();
+        let cfg = Config::default();
+        let expanded = cfg.scan.expand_focus(dir.path(), &["frontend".to_string()]);
+        assert_eq!(expanded, vec!["frontend".to_string()]);
+    }
+
+    #[test]
+    fn custom_presets_are_merged() {
+        let cfg: Config = toml::from_str("[scan.focus_presets]\nmine = [\"a\", \"b\"]\n").unwrap();
+        assert!(cfg.scan.focus_presets.contains_key("mine"));
+        assert!(cfg.scan.focus_presets.contains_key("backend"));
     }
 }

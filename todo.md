@@ -8,6 +8,12 @@
 - [ ] Open the generated `guide/index.html` and check tabs, step checkboxes, progress persistence and copy buttons.
 - [ ] Test the Windows build (`cargo build --release` on Windows) and opening the guide there.
 - [ ] Decide whether to default `provider` to `ollama` for fully local analysis on large-context models.
-- [ ] Optional: syntax highlighting for code blocks (a small tokenizer or vendored highlighter).
-- [ ] Optional: dollar-cost estimate per model before running.
-- [ ] Optional: presets for `--focus` (e.g. `--focus backend`, `--focus ui`).
+- [x] Optional: syntax highlighting for code blocks (a small tokenizer or vendored highlighter).
+- [x] Optional: dollar-cost estimate per model before running.
+- [x] Optional: presets for `--focus` (e.g. `--focus backend`, `--focus ui`).
+
+## 2026-12-14 - Learning polish
+
+- [ ] Open a freshly generated guide and verify the new UI by hand: syntax highlighting, the Glossary tab, the per-step Quiz tab, progress Export/Import, and the PDF button.
+- [ ] Run a real guide, then `rebuild update guide --no-browser`, and confirm the re-rendered page matches.
+- [ ] Test one provider preset end to end (e.g. export `OPENROUTER_API_KEY` and run with `--provider openrouter`).
