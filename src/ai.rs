@@ -3,14 +3,14 @@
 use anyhow::{bail, Context, Result};
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde_json::{json, Value};
-use std::io::{IsTerminal, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::AiConfig;
-use crate::util::{format_elapsed, truncate_chars};
+use crate::util::{estimate_tokens, format_elapsed, truncate_chars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
@@ -112,6 +112,7 @@ pub struct AiClient {
     api_key: String,
     temperature: f32,
     reasoning_effort: Option<String>,
+    stream: bool,
     max_tokens: u32,
     retries: u32,
     http: Client,
@@ -130,6 +131,8 @@ impl AiClient {
             .trim_end_matches('/')
             .to_string();
         let api_key = resolve_api_key(cfg, provider)?;
+        // Total request timeout: streaming keeps the connection alive, so a
+        // long generation is bounded by this value rather than a server cut.
         let http = Client::builder()
             .timeout(Duration::from_secs(cfg.request_timeout_secs.max(5)))
             .build()
@@ -144,6 +147,7 @@ impl AiClient {
                 .reasoning_effort
                 .clone()
                 .filter(|s| !s.trim().is_empty()),
+            stream: cfg.stream,
             max_tokens: cfg.max_output_tokens,
             retries: cfg.retries,
             http,
@@ -230,6 +234,9 @@ impl AiClient {
                 if let Some(effort) = &self.reasoning_effort {
                     body["reasoning_effort"] = json!(effort);
                 }
+                if self.stream {
+                    body["stream"] = json!(true);
+                }
                 let url = format!("{}/chat/completions", self.base_url);
                 let mut req = self.http.post(&url).json(&body);
                 if !self.api_key.is_empty() {
@@ -283,9 +290,38 @@ impl AiClient {
                 .get("x-request-id")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            let body = response.text().unwrap_or_default();
 
             if status.is_success() {
+                if self.stream && self.provider != Provider::Anthropic {
+                    match parse_openai_stream(BufReader::new(response)) {
+                        Ok(text) => {
+                            // Streaming chunks carry no usage, so estimate.
+                            self.input_tokens.fetch_add(
+                                (estimate_tokens(system) + estimate_tokens(user)) as u64,
+                                Ordering::Relaxed,
+                            );
+                            self.output_tokens
+                                .fetch_add(estimate_tokens(&text) as u64, Ordering::Relaxed);
+                            return Ok(text);
+                        }
+                        Err(StreamError::Retryable(err)) if attempt <= self.retries => {
+                            let wait = backoff(attempt);
+                            eprintln!(
+                                "  ! AI stream failed after {} ({err}); retrying {}/{} in {}",
+                                format_elapsed(started.elapsed()),
+                                attempt,
+                                self.retries,
+                                format_elapsed(wait)
+                            );
+                            std::thread::sleep(wait);
+                            continue;
+                        }
+                        Err(StreamError::Retryable(err) | StreamError::Fatal(err)) => {
+                            return Err(err);
+                        }
+                    }
+                }
+                let body = response.text().unwrap_or_default();
                 let text = match self.provider {
                     Provider::Anthropic => parse_anthropic(&body),
                     _ => parse_openai(&body),
@@ -294,6 +330,7 @@ impl AiClient {
                 return Ok(text);
             }
 
+            let body = response.text().unwrap_or_default();
             let retryable = status.as_u16() == 429 || status.is_server_error();
             if retryable && attempt <= self.retries {
                 let wait = backoff(attempt);
@@ -400,6 +437,114 @@ fn send_with_heartbeat(request: RequestBuilder) -> reqwest::Result<Response> {
     })
 }
 
+enum StreamError {
+    /// Connection dropped or the stream ended early: retrying may help.
+    Retryable(anyhow::Error),
+    /// The model finished (or hit the cap); retrying would change nothing.
+    Fatal(anyhow::Error),
+}
+
+/// Assemble an OpenAI-compatible SSE stream into the final answer text.
+fn parse_openai_stream<R: BufRead>(reader: R) -> std::result::Result<String, StreamError> {
+    let show_progress = std::io::stderr().is_terminal();
+    let mut answer = String::new();
+    let mut reasoning_chars = 0usize;
+    let mut finish_reason = String::new();
+    let mut done = false;
+    let mut last_update = Instant::now();
+
+    for line in reader.lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                return Err(StreamError::Retryable(
+                    anyhow::Error::new(err).context("reading the AI stream"),
+                ))
+            }
+        };
+        let Some(data) = line.trim_end().strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() {
+            continue;
+        }
+        if data == "[DONE]" {
+            done = true;
+            break;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
+            return Err(StreamError::Retryable(anyhow::anyhow!(
+                "the AI stream returned an error: {}",
+                truncate_chars(&error.to_string(), 400)
+            )));
+        }
+        let choice = &value["choices"][0];
+        if let Some(reason) = choice["finish_reason"].as_str() {
+            finish_reason = reason.to_string();
+        }
+        let delta = &choice["delta"];
+        match &delta["content"] {
+            Value::String(text) => answer.push_str(text),
+            Value::Array(items) => {
+                for item in items {
+                    if let Some(text) = item["text"].as_str() {
+                        answer.push_str(text);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(reasoning) = delta["reasoning"].as_str() {
+            reasoning_chars += reasoning.chars().count();
+        }
+        if show_progress && last_update.elapsed() >= Duration::from_secs(5) {
+            eprint!(
+                "\r  … receiving: {} answer chars · {} reasoning chars",
+                compact_chars(answer.chars().count()),
+                compact_chars(reasoning_chars)
+            );
+            let _ = std::io::stderr().flush();
+            last_update = Instant::now();
+        }
+    }
+
+    if show_progress {
+        eprint!("\r{}\r", " ".repeat(64));
+        let _ = std::io::stderr().flush();
+    }
+    if finish_reason == "length" {
+        return Err(StreamError::Fatal(anyhow::anyhow!(
+            "the model hit the output limit before answering: reasoning and answer share \
+             `ai.max_output_tokens`. Raise it in config.toml (or lower ai.reasoning_effort \
+             if your model supports it)."
+        )));
+    }
+    if !done {
+        return Err(StreamError::Retryable(anyhow::anyhow!(
+            "the AI stream ended before [DONE] ({} answer chars received)",
+            answer.chars().count()
+        )));
+    }
+    if answer.trim().is_empty() {
+        return Err(StreamError::Fatal(anyhow::anyhow!(
+            "the AI stream returned no answer text (finish reason: {finish_reason})"
+        )));
+    }
+    Ok(answer)
+}
+
+fn compact_chars(n: usize) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{:.1}k", n as f64 / 1000.0)
+    }
+}
+
 fn parse_openai(body: &str) -> Result<String> {
     let value: Value = serde_json::from_str(body).context("AI returned invalid JSON")?;
     let choice = &value["choices"][0];
@@ -493,5 +638,35 @@ mod tests {
     fn parses_anthropic_response() {
         let body = r#"{"content":[{"type":"text","text":"hi"}]}"#;
         assert_eq!(parse_anthropic(body).unwrap(), "hi");
+    }
+
+    #[test]
+    fn assembles_openai_stream() {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let text = parse_openai_stream(std::io::Cursor::new(sse)).ok().unwrap();
+        assert_eq!(text, "hello");
+    }
+
+    #[test]
+    fn truncated_stream_is_fatal() {
+        let sse = "data: {\"choices\":[{\"finish_reason\":\"length\",\"delta\":{}}]}\n\n";
+        match parse_openai_stream(std::io::Cursor::new(sse)) {
+            Err(StreamError::Fatal(err)) => assert!(err.to_string().contains("output limit")),
+            _ => panic!("expected a fatal stream error"),
+        }
+    }
+
+    #[test]
+    fn early_eof_stream_is_retryable() {
+        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+        match parse_openai_stream(std::io::Cursor::new(sse)) {
+            Err(StreamError::Retryable(err)) => assert!(err.to_string().contains("[DONE]")),
+            _ => panic!("expected a retryable stream error"),
+        }
     }
 }

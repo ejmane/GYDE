@@ -20,6 +20,8 @@ api_key_env = "OPENAI_API_KEY"
 temperature = 0.2
 # Optional: reasoning effort for models that support it (`low`, `high`, `max`).
 # reasoning_effort = "low"
+# Stream the reply instead of waiting for one JSON response.
+# stream = true
 max_output_tokens = 8000
 request_timeout_secs = 180
 retries = 3

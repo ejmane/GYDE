@@ -43,6 +43,9 @@ pub struct AiConfig {
     /// Optional reasoning effort for models that support it (`low`, `high`,
     /// `max`). Sent as `reasoning_effort` on OpenAI-compatible endpoints.
     pub reasoning_effort: Option<String>,
+    /// Stream the reply token by token. Keeps long requests alive and shows
+    /// progress while the model is still generating.
+    pub stream: bool,
     pub max_output_tokens: u32,
     pub request_timeout_secs: u64,
     pub retries: u32,
@@ -62,6 +65,7 @@ impl Default for AiConfig {
             api_key_env: None,
             temperature: 0.2,
             reasoning_effort: None,
+            stream: false,
             max_output_tokens: 8000,
             request_timeout_secs: 180,
             retries: 3,

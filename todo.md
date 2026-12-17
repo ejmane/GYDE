@@ -22,7 +22,7 @@
 
 - [ ] Add the key: `cp dist/subq-rebuild/env.example dist/subq-rebuild/env`, paste the key from https://console.subq.ai/api-keys into `SUBQ_API_KEY`, then confirm the first request with `dist/subq-rebuild/run.sh examples --yes --no-browser`.
 - [ ] Copy the updated bundle over your project copy (new binary: per-chunk/per-step progress, `rebuild-output/` default): `cp -r dist/subq-rebuild/. /path/to/new_test_note_app/note_app/subq-rebuild/` (your `env` file is not in the bundle and stays untouched).
-- [ ] Copy the bundle again after the retry-hardening build (exponential backoff with jitter, attempt timings, `x-request-id` in error messages).
+- [ ] Copy the bundle again after the streaming build (`ai.stream = true`, keeps long requests alive past the ~5m40s cutoff, shows receiving progress).
 - [ ] Rerun the guide after copying; the 14 cached chunk summaries resume for free, and the raised output cap + `reasoning_effort = "low"` should get past step 01.
 - [ ] Copy `dist/subq-rebuild/` into a real project and generate a guide with it: `./subq-rebuild/run.sh .`
 - [ ] Optional: `./control.sh set SUBQ_API_KEY <key>` if background runs (`./control.sh start ...`) should use SubQ too.
