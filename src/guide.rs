@@ -177,6 +177,9 @@ pub fn write_guide(
 
     std::fs::create_dir_all(out_dir)
         .with_context(|| format!("creating output directory {}", out_dir.display()))?;
+    // Make the output folder invisible to git in whatever project it runs in.
+    std::fs::write(out_dir.join(".gitignore"), "*\n")
+        .with_context(|| format!("writing {}/.gitignore", out_dir.display()))?;
 
     let steps: Vec<StepView> = analysis.steps.iter().map(StepView::from_step).collect();
 

@@ -1,9 +1,12 @@
 //! Thin client over the chat APIs we support.
 
 use anyhow::{bail, Context, Result};
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde_json::{json, Value};
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 
 use crate::config::AiConfig;
@@ -108,6 +111,7 @@ pub struct AiClient {
     model: String,
     api_key: String,
     temperature: f32,
+    reasoning_effort: Option<String>,
     max_tokens: u32,
     retries: u32,
     http: Client,
@@ -136,6 +140,10 @@ impl AiClient {
             model: cfg.model.clone(),
             api_key,
             temperature: cfg.temperature,
+            reasoning_effort: cfg
+                .reasoning_effort
+                .clone()
+                .filter(|s| !s.trim().is_empty()),
             max_tokens: cfg.max_output_tokens,
             retries: cfg.retries,
             http,
@@ -210,7 +218,7 @@ impl AiClient {
                 )
             }
             _ => {
-                let body = json!({
+                let mut body = json!({
                     "model": self.model,
                     "temperature": self.temperature,
                     "max_tokens": self.max_tokens,
@@ -219,6 +227,9 @@ impl AiClient {
                         { "role": "user", "content": user },
                     ],
                 });
+                if let Some(effort) = &self.reasoning_effort {
+                    body["reasoning_effort"] = json!(effort);
+                }
                 let url = format!("{}/chat/completions", self.base_url);
                 let mut req = self.http.post(&url).json(&body);
                 if !self.api_key.is_empty() {
@@ -232,7 +243,7 @@ impl AiClient {
         loop {
             attempt += 1;
             let response = match request.try_clone() {
-                Some(req) => req.send(),
+                Some(req) => send_with_heartbeat(req),
                 None => {
                     // Request bodies are small; cloning is supported, but fall
                     // back to rebuilding on the rare error.
@@ -319,9 +330,40 @@ fn resolve_api_key(cfg: &AiConfig, provider: Provider) -> Result<String> {
     )
 }
 
+/// Send the request while showing a heartbeat on stderr, so a long reasoning
+/// call never looks like a hang. Only draws when stderr is a terminal.
+fn send_with_heartbeat(request: RequestBuilder) -> reqwest::Result<Response> {
+    if !std::io::stderr().is_terminal() {
+        return request.send();
+    }
+    let (tx, rx) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut secs = 0u64;
+            loop {
+                match rx.recv_timeout(Duration::from_secs(5)) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        secs += 5;
+                        eprint!("\r  … waiting for the AI ({secs}s)");
+                        let _ = std::io::stderr().flush();
+                    }
+                    _ => break,
+                }
+            }
+        });
+        let response = request.send();
+        let _ = tx.send(());
+        // Clear the heartbeat line.
+        eprint!("\r{}\r", " ".repeat(48));
+        let _ = std::io::stderr().flush();
+        response
+    })
+}
+
 fn parse_openai(body: &str) -> Result<String> {
     let value: Value = serde_json::from_str(body).context("AI returned invalid JSON")?;
-    let content = &value["choices"][0]["message"]["content"];
+    let choice = &value["choices"][0];
+    let content = &choice["message"]["content"];
     if let Some(s) = content.as_str() {
         return Ok(s.to_string());
     }
@@ -335,6 +377,13 @@ fn parse_openai(body: &str) -> Result<String> {
         if !out.is_empty() {
             return Ok(out);
         }
+    }
+    if choice["finish_reason"].as_str() == Some("length") {
+        bail!(
+            "the model hit the output limit before answering: reasoning and answer share \
+             `ai.max_output_tokens`. Raise it in config.toml (or lower ai.reasoning_effort \
+             if your model supports it)."
+        );
     }
     bail!(
         "unexpected AI response: {}",
@@ -391,6 +440,13 @@ mod tests {
     fn parses_openai_response() {
         let body = r#"{"choices":[{"message":{"content":"hello"}}]}"#;
         assert_eq!(parse_openai(body).unwrap(), "hello");
+    }
+
+    #[test]
+    fn truncated_response_is_explained() {
+        let body = r#"{"choices":[{"finish_reason":"length","message":{"content":null,"reasoning":"..."}}]}"#;
+        let err = parse_openai(body).unwrap_err().to_string();
+        assert!(err.contains("output limit"), "{err}");
     }
 
     #[test]

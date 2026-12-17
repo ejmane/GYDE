@@ -40,6 +40,9 @@ pub struct AiConfig {
     pub api_key: Option<String>,
     pub api_key_env: Option<String>,
     pub temperature: f32,
+    /// Optional reasoning effort for models that support it (`low`, `high`,
+    /// `max`). Sent as `reasoning_effort` on OpenAI-compatible endpoints.
+    pub reasoning_effort: Option<String>,
     pub max_output_tokens: u32,
     pub request_timeout_secs: u64,
     pub retries: u32,
@@ -58,6 +61,7 @@ impl Default for AiConfig {
             api_key: None,
             api_key_env: None,
             temperature: 0.2,
+            reasoning_effort: None,
             max_output_tokens: 8000,
             request_timeout_secs: 180,
             retries: 3,
@@ -220,7 +224,7 @@ pub struct OutputConfig {
 impl Default for OutputConfig {
     fn default() -> Self {
         Self {
-            dir: PathBuf::from("./guide"),
+            dir: PathBuf::from("./rebuild-output"),
             open_browser: true,
             write_markdown: true,
         }

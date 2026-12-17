@@ -1,5 +1,6 @@
 /target
 /dist
+/rebuild-output
 /guide
 /config.toml
 /.control

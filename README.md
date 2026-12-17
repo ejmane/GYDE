@@ -48,7 +48,7 @@ rebuild scan ./my-app
 # 3. Generate the guide
 rebuild ./my-app
 
-# The guide opens in your browser. It is also at ./guide/index.html
+# The guide opens in your browser. It is also at ./rebuild-output/index.html
 ```
 
 The first run asks for confirmation before sending anything. `--yes` skips the prompt,
@@ -110,7 +110,7 @@ literally. Add your own with `[scan.focus_presets]` in the config.
 ## Secret filtering
 
 Nothing is sent until the text has been filtered locally. The report printed before the
-confirmation (and saved as `guide/report.json`) lists exactly what happened.
+confirmation (and saved as `rebuild-output/report.json`) lists exactly what happened.
 
 - **Sensitive paths are never read into the prompt:** `.env` (values), `*.pem`, `*.key`,
   `*.p12`, `*.jks`, `id_rsa*`, `.ssh/`, `.aws/`, `.npmrc`, `.netrc`, `credentials*.json`,
@@ -132,7 +132,7 @@ with `secrets.allow_paths = ["fixtures/**"]`.
 ## Output
 
 ```
-guide/
+rebuild-output/
   index.html        # self-contained site: tabs, steps, checkboxes, progress (localStorage)
   steps/01-....md   # the same content as Markdown
   architecture.md

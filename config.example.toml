@@ -18,6 +18,8 @@ model = "gpt-4o-mini"
 api_key = ""
 api_key_env = "OPENAI_API_KEY"
 temperature = 0.2
+# Optional: reasoning effort for models that support it (`low`, `high`, `max`).
+# reasoning_effort = "low"
 max_output_tokens = 8000
 request_timeout_secs = 180
 retries = 3
@@ -43,7 +45,7 @@ chunk_chars = 120000
 # mine = ["src/mine", "scripts"]
 
 [output]
-dir = "./guide"
+dir = "./rebuild-output"
 open_browser = true
 write_markdown = true
 

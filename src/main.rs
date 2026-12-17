@@ -53,7 +53,7 @@ enum Command {
     /// Re-render a guide from its saved analysis, without calling the AI
     Update {
         /// Output directory of an earlier run (contains analysis.json)
-        #[arg(default_value = "./guide")]
+        #[arg(default_value = "./rebuild-output")]
         dir: PathBuf,
         #[arg(long)]
         config: Option<PathBuf>,
@@ -241,7 +241,7 @@ fn run_guide(args: RunArgs) -> Result<()> {
         .canonicalize()
         .with_context(|| format!("cannot access {}", root.display()))?;
     let cache = Cache::new(&canonical_root);
-    let pipeline = Pipeline::new(&ai, &cache, &cfg, &canonical_root, &report, args.verbose);
+    let pipeline = Pipeline::new(&ai, &cache, &cfg, &canonical_root, &report);
     let analysis = pipeline.run()?;
 
     let index = guide::write_guide(

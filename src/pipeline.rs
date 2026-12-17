@@ -6,12 +6,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::ai::AiClient;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::scan::{FileDoc, ScanReport};
-use crate::util::{estimate_tokens, extract_json, short_hash, truncate_chars};
+use crate::util::{estimate_tokens, extract_json, human_bytes, short_hash, truncate_chars};
 
 const PROMPT_VERSION: &str = "rebuild-v2";
 
@@ -129,7 +130,6 @@ pub struct Pipeline<'a> {
     cfg: &'a Config,
     root: &'a Path,
     scan: &'a ScanReport,
-    verbose: bool,
 }
 
 impl<'a> Pipeline<'a> {
@@ -139,7 +139,6 @@ impl<'a> Pipeline<'a> {
         cfg: &'a Config,
         root: &'a Path,
         scan: &'a ScanReport,
-        verbose: bool,
     ) -> Self {
         Self {
             ai,
@@ -147,16 +146,23 @@ impl<'a> Pipeline<'a> {
             cfg,
             root,
             scan,
-            verbose,
         }
     }
 
     pub fn run(&self) -> Result<Analysis> {
         let summaries = self.summarize()?;
+        let started = Instant::now();
         eprintln!("[*] Understanding the architecture...");
         let architecture = self.architecture(&summaries)?;
+        eprintln!("    done in {}", format_elapsed(started.elapsed()));
+        let started = Instant::now();
         eprintln!("[*] Planning the learning path...");
         let specs = self.outline(&architecture, &summaries)?;
+        eprintln!(
+            "    done in {} · {} step(s)",
+            format_elapsed(started.elapsed()),
+            specs.len()
+        );
         let mut steps = Vec::new();
         for (index, spec) in specs.iter().enumerate() {
             eprintln!(
@@ -166,12 +172,30 @@ impl<'a> Pipeline<'a> {
                 spec.id,
                 spec.title
             );
+            let started = Instant::now();
             let content = self.step_content(&architecture, &summaries, spec, &specs[..index])?;
+            eprintln!(
+                "    done in {} · {} section(s), {} quiz question(s)",
+                format_elapsed(started.elapsed()),
+                [
+                    &content.goal_md,
+                    &content.concepts_md,
+                    &content.setup_md,
+                    &content.code_md,
+                    &content.checkpoint_md,
+                    &content.pitfalls_md
+                ]
+                .iter()
+                .filter(|s| !s.trim().is_empty())
+                .count(),
+                content.quiz.len()
+            );
             steps.push(GeneratedStep {
                 spec: spec.clone(),
                 content,
             });
         }
+        let started = Instant::now();
         eprintln!("[*] Writing the glossary...");
         let glossary = match self.glossary(&architecture, &summaries, &specs) {
             Ok(glossary) => glossary,
@@ -180,6 +204,11 @@ impl<'a> Pipeline<'a> {
                 Vec::new()
             }
         };
+        eprintln!(
+            "    done in {} · {} entries",
+            format_elapsed(started.elapsed()),
+            glossary.len()
+        );
         Ok(Analysis {
             architecture,
             steps,
@@ -225,6 +254,15 @@ impl<'a> Pipeline<'a> {
         let mut all = Vec::new();
         let mut notes = Vec::new();
         for (index, chunk) in chunks.iter().enumerate() {
+            let chunk_chars: usize = chunk.iter().map(|f| f.chars).sum();
+            eprintln!(
+                "[{}/{}] chunk: {} file(s), {} · {} summaries so far",
+                index + 1,
+                chunks.len(),
+                chunk.len(),
+                human_bytes(chunk_chars as u64),
+                all.len()
+            );
             let mut body = String::new();
             for file in chunk {
                 body.push_str(&format!(
@@ -242,11 +280,18 @@ impl<'a> Pipeline<'a> {
                 truncate_chars(&body, self.cfg.scan.chunk_chars + 20_000),
                 schema
             );
+            let started = Instant::now();
             let parsed: ChunkSummary = self.ask_json(
                 &format!("summarize chunk {}/{}", index + 1, chunks.len()),
                 system,
                 &user,
             )?;
+            eprintln!(
+                "    done in {} · {} summaries, {} notes",
+                format_elapsed(started.elapsed()),
+                parsed.files.len(),
+                parsed.notes.len()
+            );
             all.extend(parsed.files);
             notes.extend(parsed.notes);
         }
@@ -566,17 +611,13 @@ impl<'a> Pipeline<'a> {
             user
         ));
         if let Some(cached) = self.cache.get(&key) {
-            if self.verbose {
-                eprintln!("  [cache] {label}");
-            }
+            eprintln!("    [cache] {label}");
             return Ok(cached);
         }
-        if self.verbose {
-            eprintln!(
-                "  [ai] {label} (~{} input tokens)",
-                estimate_tokens(system) + estimate_tokens(user)
-            );
-        }
+        eprintln!(
+            "    [ai] {label} (~{} input tokens)",
+            estimate_tokens(system) + estimate_tokens(user)
+        );
         let response = self.ai.complete(system, user)?;
         self.cache.put(&key, &response);
         Ok(response)
@@ -603,6 +644,15 @@ impl<'a> Pipeline<'a> {
                 serde_json::from_str::<T>(&json).context("parsing repaired JSON")
             }
         }
+    }
+}
+
+fn format_elapsed(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
     }
 }
 

@@ -15,11 +15,13 @@
 ## 2026-12-14 - Learning polish
 
 - [ ] Open a freshly generated guide and verify the new UI by hand: syntax highlighting, the Glossary tab, the per-step Quiz tab, progress Export/Import, and the PDF button.
-- [ ] Run a real guide, then `rebuild update guide --no-browser`, and confirm the re-rendered page matches.
+- [ ] Run a real guide, then `rebuild update rebuild-output --no-browser`, and confirm the re-rendered page matches.
 - [ ] Test one provider preset end to end (e.g. export `OPENROUTER_API_KEY` and run with `--provider openrouter`).
 
 ## 2026-12-16 - SubQ Savant 1.4
 
 - [ ] Add the key: `cp dist/subq-rebuild/env.example dist/subq-rebuild/env`, paste the key from https://console.subq.ai/api-keys into `SUBQ_API_KEY`, then confirm the first request with `dist/subq-rebuild/run.sh examples --yes --no-browser`.
+- [ ] Copy the updated bundle over your project copy (new binary: per-chunk/per-step progress, `rebuild-output/` default): `cp -r dist/subq-rebuild/. /path/to/new_test_note_app/note_app/subq-rebuild/` (your `env` file is not in the bundle and stays untouched).
+- [ ] Rerun the guide after copying; the 14 cached chunk summaries resume for free, and the raised output cap + `reasoning_effort = "low"` should get past step 01.
 - [ ] Copy `dist/subq-rebuild/` into a real project and generate a guide with it: `./subq-rebuild/run.sh .`
 - [ ] Optional: `./control.sh set SUBQ_API_KEY <key>` if background runs (`./control.sh start ...`) should use SubQ too.
