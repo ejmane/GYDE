@@ -1,8 +1,23 @@
 use anyhow::{bail, Result};
+use std::time::Duration;
 
 /// Cheap token estimate: roughly four characters per token.
 pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4)
+}
+
+/// Compact human duration: `0.4s`, `42s`, `3m 44s`.
+pub fn format_elapsed(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    if secs < 60 {
+        if secs == 0 {
+            format!("{:.1}s", elapsed.as_secs_f64())
+        } else {
+            format!("{secs}s")
+        }
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    }
 }
 
 pub fn human_bytes(bytes: u64) -> String {

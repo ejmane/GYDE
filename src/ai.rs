@@ -7,10 +7,10 @@ use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::config::AiConfig;
-use crate::util::truncate_chars;
+use crate::util::{format_elapsed, truncate_chars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
@@ -242,6 +242,7 @@ impl AiClient {
         let mut attempt = 0u32;
         loop {
             attempt += 1;
+            let started = Instant::now();
             let response = match request.try_clone() {
                 Some(req) => send_with_heartbeat(req),
                 None => {
@@ -250,23 +251,38 @@ impl AiClient {
                     bail!("internal error: could not retry request to {url}");
                 }
             };
+            let elapsed = started.elapsed();
 
             let response = match response {
                 Ok(r) => r,
                 Err(err) => {
                     if attempt <= self.retries {
+                        let wait = backoff(attempt);
                         eprintln!(
-                            "  ! network error ({err}); retrying {attempt}/{}",
-                            self.retries
+                            "  ! network error after {} ({err}); retrying {}/{} in {}",
+                            format_elapsed(elapsed),
+                            attempt,
+                            self.retries,
+                            format_elapsed(wait)
                         );
-                        std::thread::sleep(Duration::from_secs(2 * attempt as u64));
+                        std::thread::sleep(wait);
                         continue;
                     }
-                    return Err(err).with_context(|| format!("request to {url} failed"));
+                    return Err(err).with_context(|| {
+                        format!(
+                            "request to {url} failed after {}",
+                            format_elapsed(elapsed)
+                        )
+                    });
                 }
             };
 
             let status = response.status();
+            let request_id = response
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let body = response.text().unwrap_or_default();
 
             if status.is_success() {
@@ -280,11 +296,19 @@ impl AiClient {
 
             let retryable = status.as_u16() == 429 || status.is_server_error();
             if retryable && attempt <= self.retries {
+                let wait = backoff(attempt);
                 eprintln!(
-                    "  ! AI request failed with {status}; retrying {attempt}/{}",
-                    self.retries
+                    "  ! AI request failed with {status} after {}{}; retrying {}/{} in {}",
+                    format_elapsed(elapsed),
+                    request_id
+                        .as_deref()
+                        .map(|id| format!(" [request id: {id}]"))
+                        .unwrap_or_default(),
+                    attempt,
+                    self.retries,
+                    format_elapsed(wait)
                 );
-                std::thread::sleep(Duration::from_secs(2 * attempt as u64));
+                std::thread::sleep(wait);
                 continue;
             }
 
@@ -293,12 +317,28 @@ impl AiClient {
             } else {
                 ""
             };
+            let request_note = request_id
+                .map(|id| format!("\nRequest id: {id}"))
+                .unwrap_or_default();
             bail!(
-                "AI request failed with {status}: {}{hint}",
+                "AI request failed with {status}: {}{request_note}{hint}",
                 truncate_chars(body.trim(), 500)
             );
         }
     }
+}
+
+/// Exponential backoff with jitter for retries: 5s, 10s, 20s, 40s, capped at
+/// 60s, plus up to 20% random-ish jitter so parallel clients don't sync up.
+fn backoff(attempt: u32) -> Duration {
+    let base = 5u64
+        .saturating_mul(1 << attempt.saturating_sub(1).min(4))
+        .min(60);
+    let jitter_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::from(d.subsec_nanos()) % (base * 200).max(1))
+        .unwrap_or(0);
+    Duration::from_secs(base) + Duration::from_millis(jitter_ms)
 }
 
 fn resolve_api_key(cfg: &AiConfig, provider: Provider) -> Result<String> {

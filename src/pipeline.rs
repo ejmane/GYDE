@@ -6,13 +6,15 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::ai::AiClient;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::scan::{FileDoc, ScanReport};
-use crate::util::{estimate_tokens, extract_json, human_bytes, short_hash, truncate_chars};
+use crate::util::{
+    estimate_tokens, extract_json, format_elapsed, human_bytes, short_hash, truncate_chars,
+};
 
 const PROMPT_VERSION: &str = "rebuild-v2";
 
@@ -644,15 +646,6 @@ impl<'a> Pipeline<'a> {
                 serde_json::from_str::<T>(&json).context("parsing repaired JSON")
             }
         }
-    }
-}
-
-fn format_elapsed(elapsed: Duration) -> String {
-    let secs = elapsed.as_secs();
-    if secs < 60 {
-        format!("{secs}s")
-    } else {
-        format!("{}m {:02}s", secs / 60, secs % 60)
     }
 }
 
