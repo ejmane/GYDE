@@ -1,4 +1,5 @@
 /target
+/dist
 /guide
 /config.toml
 /.control
