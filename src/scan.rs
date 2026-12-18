@@ -132,7 +132,7 @@ pub fn scan(root: &Path, cfg: &Config) -> Result<ScanReport> {
 
         let path = entry.path();
         let rel = path.strip_prefix(&root).unwrap_or(path);
-        let rel_str = rel.display().to_string();
+        let rel_str = slash_path(rel);
 
         if excludes.matches(rel) {
             // Don't list every file inside an excluded folder.
@@ -247,6 +247,18 @@ pub fn scan(root: &Path, cfg: &Config) -> Result<ScanReport> {
     Ok(report)
 }
 
+/// Render a relative path with `/` separators on every platform. Stored paths
+/// are compared against globs and split on `/`, so Windows must not leak `\`.
+fn slash_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|c| match c {
+            Component::Normal(part) => Some(part.to_string_lossy()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// A focus entry matches a file when it is a path prefix, a whole path
 /// segment, or the start of the file name. So `--focus auth` matches
 /// `src/auth/login.rs` but `--focus ui` does not match `build/output.txt`.
@@ -317,6 +329,7 @@ mod tests {
 
         let paths: Vec<&str> = report.files.iter().map(|f| f.rel_path.as_str()).collect();
         assert!(paths.contains(&"src/main.rs"));
+        assert!(paths.iter().all(|p| !p.contains('\\')));
         assert!(paths.contains(&".env"));
         assert!(!paths.iter().any(|p| p.contains("node_modules")));
         assert!(!paths.contains(&"id_rsa"));
@@ -334,6 +347,12 @@ mod tests {
 
         assert!(report.redacted.iter().any(|r| r.path == ".env"));
         assert!(report.excluded.iter().any(|e| e.path == "id_rsa"));
+    }
+
+    #[test]
+    fn relative_paths_use_forward_slashes() {
+        let rel = Path::new("src").join("nested").join("main.rs");
+        assert_eq!(slash_path(&rel), "src/nested/main.rs");
     }
 
     #[test]
