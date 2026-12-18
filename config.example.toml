@@ -7,27 +7,36 @@
 # Copy it to config.toml and add your key.
 
 [ai]
+# SubQ Savant is the default. It speaks the OpenAI-compatible protocol.
 # Protocol or preset: openai | anthropic | gemini | ollama | openrouter | groq |
 # deepseek | together | mistral | xai | lmstudio | vllm
 provider = "openai"
-# Leave commented out to use the provider default. Any OpenAI-compatible
-# endpoint works here too (LM Studio, vLLM, OpenRouter, ...).
-# base_url = "https://api.openai.com/v1"
-model = "gpt-4o-mini"
+base_url = "https://api.subq.ai/v1"
+model = "subq-savant-1.4"
 # Put the key here, or set api_key_env to the name of an environment variable.
 api_key = ""
-api_key_env = "OPENAI_API_KEY"
-temperature = 0.2
-# Optional: reasoning effort for models that support it (`low`, `high`, `max`).
-# reasoning_effort = "low"
-# Stream the reply instead of waiting for one JSON response.
-# stream = true
-max_output_tokens = 8000
-request_timeout_secs = 180
+api_key_env = "SUBQ_API_KEY"
+# Savant always samples at temperature 1 and rejects anything else.
+temperature = 1.0
+# Savant reasons before answering; `low` is faster and spends fewer tokens.
+reasoning_effort = "low"
+# Stream the reply instead of waiting for one JSON response. Keeps long
+# requests alive and shows progress while the guide is being written.
+stream = true
+# Reasoning tokens count as output and share this cap.
+max_output_tokens = 64000
+# Generous total cap: a streamed step can run for many minutes.
+request_timeout_secs = 1800
 retries = 3
-# Optional price overrides in USD per million tokens, for the cost estimate.
-# input_price_per_mtok = 0.15
-# output_price_per_mtok = 0.60
+# Savant 1.4 is free right now; these keep the cost estimate at $0.00.
+input_price_per_mtok = 0.0
+output_price_per_mtok = 0.0
+#
+# Any OpenAI-compatible endpoint works here too, for example:
+#   base_url = "https://api.openai.com/v1"
+#   model = "gpt-4o-mini"
+#   api_key_env = "OPENAI_API_KEY"
+# Or run fully locally with provider = "ollama" (no key needed).
 
 [scan]
 # Folders/files to skip. Wildcards are supported.

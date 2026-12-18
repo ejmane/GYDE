@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Turn an existing app into a step-by-step guide for rebuilding it yourself"
 license = "MIT"
-repository = "https://example.com/rebuild"
+readme = "README.md"
+# TODO: add the public repository URL once the repo is published.
+# repository = "https://github.com/ejmane/rebuild"
 
 [dependencies]
 anyhow = "1"

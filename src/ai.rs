@@ -276,10 +276,7 @@ impl AiClient {
                         continue;
                     }
                     return Err(err).with_context(|| {
-                        format!(
-                            "request to {url} failed after {}",
-                            format_elapsed(elapsed)
-                        )
+                        format!("request to {url} failed after {}", format_elapsed(elapsed))
                     });
                 }
             };

@@ -1,152 +1,152 @@
 # Rebuild
 
-Point Rebuild at the folder of an app you (or an AI) already built, and it produces a
-step-by-step guide that teaches you how to build it yourself from scratch.
+**Learn how an app works by rebuilding it, step by step.**
 
-It reads the code locally, filters out secrets, sends the filtered text to an AI, and
-writes a **self-contained static website** (one `index.html`, no server, no CDN) with
-tabbed steps, checkpoints, and progress tracking.
+Point Rebuild at a git repository. It reads the code, filters out secrets, sends the
+filtered source to [SubQ Savant](https://subq.ai), and writes a self-contained website
+that teaches you how to build that app yourself: environment setup, project structure,
+core features in dependency order, and a checkpoint for every step.
+
+![A generated Rebuild guide for micrograd](assets/screenshots/micrograd.png)
+
+## Try it
+
+```bash
+./learn.sh
+```
+
+Paste a repository URL. Rebuild clones it, analyzes it, and opens your guide in the
+browser.
+
+That's it. No config file to edit, no server to start.
 
 ```
-rebuild ./my-app
+Paste a git repository URL: https://github.com/someone/small-cool-app
+Cloning ...
+Repository: 214 files, 3.1M
+Generating your guide. This can take a few minutes ...
+Done. Guide: projects/small-cool-app-guide/index.html
 ```
+
+Works on Linux, macOS, WSL and Git Bash. You need [Rust](https://rustup.rs) and a
+[SubQ API key](https://console.subq.ai/api-keys); `learn.sh` asks for the key the first
+time and builds Rebuild for you.
 
 ## Why
 
 Vibe coding is great at producing apps and bad at teaching you how they work.
-Rebuild turns the finished app into a course: environment setup, project structure,
-core features in dependency order, and a verification checkpoint for every step.
 
-## Install
+Rebuild turns a finished app into a course. It is for the moment after "it works" when
+you want to know *why* it works, or when you want to see what you are working towards:
+learn how a window manager works by rebuilding one, how a password manager works by
+rebuilding one, how a neural-net library works by rebuilding one.
 
-Requires Rust (stable).
+You do not need to start with the Linux kernel. Start with something small, real and
+finicky, and let the guide walk you through it in the order it was built.
 
-```bash
-cargo build --release
-# binary: target/release/rebuild
-```
+Good first targets:
 
-Or install it into `~/.cargo/bin`:
+| Project | What it teaches |
+| --- | --- |
+| [dwm](https://git.suckless.org/dwm) | A real X11 window manager in ~2k lines of C |
+| [pass](https://www.passwordstore.org) | Unix, GPG and shell in a genuinely useful tool |
+| [micrograd](https://github.com/karpathy/micrograd) | Autograd and neural nets from scratch in ~100 lines of Python |
+| [llama2.c](https://github.com/karpathy/llama2.c) | Running a tiny language model in plain C |
+| [jq](https://github.com/jqlang/jq) | A JSON processor: parsing, filters, streaming |
+| [fd](https://github.com/sharkdp/fd) | A modern Rust CLI: walking, matching, threading |
 
-```bash
-cargo install --path .
-```
+## How Rebuild uses Savant
 
-Windows and Linux (Fedora/KDE included) are supported; there are no platform-specific
-dependencies.
+Rebuild is built around **SubQ Savant** (`subq-savant-1.4`) through the
+OpenAI-compatible endpoint at `https://api.subq.ai/v1`. Savant does the whole analysis:
+per-file summaries, architecture, the learning outline, every step chapter, and the
+glossary. Rebuild was built for the SubQ hackathon.
 
-## Quick start
+The work is deliberately long-context:
 
-```bash
-# 1. Create a config file and add your AI key
-rebuild init
-$EDITOR config.toml
+- **Whole chunks, not retrieval.** Files are packed into chunks up to
+  `scan.chunk_chars` (120k characters by default) and sent as one request. The model
+  sees a file next to its neighbours, imports, config and tests, instead of a handful of
+  top-k snippets.
+- **A global view.** The architecture and outline passes receive the complete set of
+  file summaries, so the learning path is ordered by build dependency across the whole
+  repository rather than by similarity search.
+- **Rich step context.** Each step gets its related summaries plus up to
+  `guide.excerpt_chars` (30k characters) of the actual source, so the code it teaches is
+  the real code.
+- **Long-running requests.** Savant streams its reply, reasons at
+  `reasoning_effort = "low"` by default, has a 64k output cap and a 30-minute request
+  timeout, with retries and a prompt-hash cache so interrupted runs resume for free.
 
-# 2. Check what would be sent (no AI call, no key needed)
-rebuild scan ./my-app
+A short-context model with retrieval can summarize individual files, but it cannot hold
+a chunk of an unfamiliar codebase together long enough to infer build order, data flow
+and the "why" of each step. That global synthesis is the core of the product.
 
-# 3. Generate the guide
-rebuild ./my-app
+## Features
 
-# The guide opens in your browser. It is also at ./rebuild-output/index.html
-```
+- **Any codebase**: Rust, C, Python, Go, JavaScript, shell, whatever is on disk.
+- **Teaches, not just documents**: dependency-ordered steps with setup commands,
+  annotated code, checkpoints, pitfalls and a short quiz each.
+- **Private by default**: source is filtered locally before it is sent; see
+  [Secret filtering](#secret-filtering).
+- **Self-contained output**: one `index.html` with inline CSS/JS. Works offline, no CDN
+  and no server.
+- **Made for learning**: tabs per step, checkboxes, progress saved in the browser,
+  export/import of progress, glossary, architecture map, print/PDF.
+- **Cheap reruns**: responses are cached by prompt hash, so an interrupted run resumes
+  where it stopped and `rebuild update` re-renders a guide without any AI calls.
+- **Bring your own model**: Savant by default, plus any OpenAI-compatible endpoint,
+  Anthropic, Gemini, or a local Ollama/LM Studio/vLLM server.
 
-The first run asks for confirmation before sending anything. `--yes` skips the prompt,
-`--dry-run` stops after the scan report.
+## More example guides
 
-## Configuration
+**dwm** - a real X11 window manager in ~2k lines of C:
 
-`config.toml` is looked up in this order:
+![dwm guide](assets/screenshots/dwm.png)
 
-1. `--config <path>`
-2. `./config.toml`
-3. the folder containing the `rebuild` executable
-4. the user config dir: `~/.config/rebuild/config.toml` (Linux) or
-   `%APPDATA%\rebuild\config.toml` (Windows)
+**pass** - the Unix password manager, a great tour of GPG, git and shell:
 
-The executable-folder lookup is what makes a "self-contained executable plus a config
-file next to it" setup work. If that folder is read-only (e.g. Program Files), use the
-user config dir instead.
+![pass guide](assets/screenshots/pass.png)
 
-```toml
-[ai]
-provider = "openai"        # protocol or preset, see below
-model    = "gpt-4o-mini"
-api_key_env = "OPENAI_API_KEY"
-# base_url = "https://api.openai.com/v1"   # any OpenAI-compatible endpoint
-
-[scan]
-exclude = [".git", "node_modules", "target", "dist"]
-max_file_bytes = 200000
-
-[secrets]
-env_allowlist = ["NODE_ENV", "PORT"]
-```
-
-`provider` accepts a protocol (`openai`, `anthropic`, `gemini`, `ollama`) or a
-preset with a built-in endpoint and key variable: `openrouter`, `groq`,
-`deepseek`, `together`, `mistral`, `xai`, `lmstudio`, `vllm`. Local servers
-(`ollama`, `lmstudio`, `vllm`) need no key, so the whole analysis can run
-locally if your model is big enough.
-
-### API keys
-
-The key is resolved from, in order: `ai.api_key`, `ai.api_key_env`, then the provider's
-standard environment variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-`GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, …). Local
-providers need none.
-
-The confirmation prompt shows a rough cost estimate based on the scanned text and the
-model, and the run ends with the actual token usage and cost. Prices for unknown models
-can be supplied with `ai.input_price_per_mtok` / `ai.output_price_per_mtok`.
-
-### Focus presets
-
-`--focus` (and `scan.focus` in the config) takes paths or preset names. Presets expand to
-a list of common paths: `backend`, `frontend`, `ui`, `tests`, `docs`, `data`. A value that
-looks like a path (contains `/`, starts with `.`, or exists in the project) is used
-literally. Add your own with `[scan.focus_presets]` in the config.
-
-## Secret filtering
-
-Nothing is sent until the text has been filtered locally. The report printed before the
-confirmation (and saved as `rebuild-output/report.json`) lists exactly what happened.
-
-- **Sensitive paths are never read into the prompt:** `.env` (values), `*.pem`, `*.key`,
-  `*.p12`, `*.jks`, `id_rsa*`, `.ssh/`, `.aws/`, `.npmrc`, `.netrc`, `credentials*.json`,
-  service-account JSON, `secrets.*` and similar.
-- **`.env` files:** keys and comments are kept, values become `<redacted>` unless the
-  key is in `secrets.env_allowlist`. `.env.example` / `.env.sample` are treated as normal
-  files (and still content-scanned).
-- **Every other file** is content-scanned for private-key blocks, JWTs, and known token
-  formats (OpenAI/Anthropic, GitHub, AWS, Google, Slack, Stripe, GitLab, SendGrid, npm,
-  Hugging Face, Discord/Slack webhooks), plus generic `password = "..."`-style
-  assignments and high-entropy values near suspicious key names.
-- Matches are replaced with `<redacted>`; the surrounding code stays useful.
-- The generated Markdown/HTML is derived only from filtered text, and the report never
-  stores file contents.
-
-Add your own patterns with `secrets.extra_patterns = ["..."]` (regex) and exempt files
-with `secrets.allow_paths = ["fixtures/**"]`.
-
-## Output
+## What you get
 
 ```
-rebuild-output/
-  index.html        # self-contained site: tabs, steps, checkboxes, progress (localStorage)
+projects/my-app-guide/
+  index.html        # the guide: tabs, steps, checkboxes, progress (localStorage)
   steps/01-....md   # the same content as Markdown
   architecture.md
-  glossary.md       # terms used across the guide
+  glossary.md
   analysis.json     # everything needed to re-render with `rebuild update`
   report.json       # what was included, excluded and redacted
 ```
 
-The site works offline: inline CSS/JS, no fonts or scripts from the network. Tabs switch
-between Guide / Glossary / Architecture / Codebase / Report, each step has
-Why/Setup/Code/Checkpoint/Pitfalls tabs plus a self-check quiz, code blocks are highlighted
-by a small built-in tokenizer, and completed steps are remembered in the browser. Progress
-can be exported to JSON, imported again, and the whole guide can be printed or saved as
-PDF.
+The site works offline. Tabs switch between Guide / Glossary / Architecture / Codebase /
+Report, each step has Why / Setup / Code / Checkpoint / Pitfalls tabs plus a self-check
+quiz, code blocks are highlighted by a small built-in tokenizer, and completed steps are
+remembered in the browser.
+
+## Manual setup
+
+If you would rather drive it yourself:
+
+```bash
+cargo build --release
+
+cp config.example.toml config.toml   # Savant defaults; add your key
+export SUBQ_API_KEY=...
+
+# 1. See what would be sent (no AI call, no key needed)
+./target/release/rebuild scan ./my-app
+
+# 2. Generate the guide
+./target/release/rebuild ./my-app
+
+# 3. Re-render later, for free
+./target/release/rebuild update rebuild-output
+```
+
+`rebuild init` writes the same commented template. The first run asks for confirmation
+before sending anything: `--yes` skips it, `--dry-run` stops after the scan report.
 
 ## CLI
 
@@ -172,33 +172,75 @@ Options:
   --verbose
 ```
 
-`rebuild update` reads the `analysis.json` written by an earlier run and rebuilds the
-Markdown and `index.html` from it. It is free, and useful after tweaking the guide
-rendering or editing the saved analysis by hand.
+## Configuration
 
-## How the analysis works
+`config.toml` is looked up in this order:
 
-1. **Inventory** – file tree, manifests and README.
-2. **Chunked summaries** – files are grouped to a token budget; the model returns a
+1. `--config <path>`
+2. `./config.toml`
+3. the folder containing the `rebuild` executable
+4. the user config dir: `~/.config/rebuild/config.toml` (Linux) or
+   `%APPDATA%\rebuild\config.toml` (Windows)
+
+Savant is the default. `provider` also accepts a protocol (`openai`, `anthropic`,
+`gemini`, `ollama`) or a preset with a built-in endpoint and key variable:
+`openrouter`, `groq`, `deepseek`, `together`, `mistral`, `xai`, `lmstudio`, `vllm`.
+Local servers (`ollama`, `lmstudio`, `vllm`) need no key, so the whole analysis can run
+locally if your model is big enough.
+
+The key is resolved from, in order: `ai.api_key`, `ai.api_key_env`, then the provider's
+standard environment variable. The confirmation prompt shows a rough cost estimate, and
+the run ends with actual token usage and cost.
+
+`--focus` (and `scan.focus`) takes paths or preset names: `backend`, `frontend`, `ui`,
+`tests`, `docs`, `data`. A value that looks like a path is used literally. Add your own
+presets with `[scan.focus_presets]`.
+
+## Secret filtering
+
+Nothing is sent until the text has been filtered locally. The report printed before the
+confirmation (and saved as `report.json`) lists exactly what happened.
+
+- **Sensitive paths are never read into the prompt:** `.env` values, `*.pem`, `*.key`,
+  `*.p12`, `*.jks`, `id_rsa*`, `.ssh/`, `.aws/`, `.npmrc`, `.netrc`, `credentials*.json`,
+  service-account JSON, `secrets.*` and similar.
+- **`.env` files:** keys and comments are kept, values become `<redacted>` unless the key
+  is in `secrets.env_allowlist`. `.env.example` / `.env.sample` are treated as normal
+  files and still content-scanned.
+- **Every other file** is content-scanned for private-key blocks, JWTs and known token
+  formats (OpenAI/Anthropic, GitHub, AWS, Google, Slack, Stripe, GitLab, SendGrid, npm,
+  Hugging Face, Discord/Slack webhooks), plus generic `password = "..."` assignments and
+  high-entropy values near suspicious key names.
+- Matches are replaced with `<redacted>`; the surrounding code stays useful. The report
+  never stores file contents.
+
+Add your own patterns with `secrets.extra_patterns = ["..."]` (regex) and exempt files
+with `secrets.allow_paths = ["fixtures/**"]`.
+
+## How it works
+
+1. **Inventory** - file tree, manifests and README.
+2. **Chunked summaries** - files are grouped to a token budget; the model returns a
    structured summary per file (purpose, key items, concepts).
-3. **Architecture** – modules, data flow, external services, tech stack.
-4. **Outline** – a learning path ordered by build dependency, not file order.
-5. **Step chapters** – each step gets concepts, setup commands, annotated code,
-   a checkpoint, pitfalls and a short quiz.
-6. **Glossary** – the concepts collected from the summaries and steps are defined
-   in plain language.
-7. **Rendering** – Markdown to HTML with syntax highlighting, assembled into the
-   static site.
+3. **Architecture** - modules, data flow, external services, tech stack.
+4. **Outline** - a learning path ordered by build dependency, not file order.
+5. **Step chapters** - concepts, setup commands, annotated code, a checkpoint, pitfalls
+   and a short quiz.
+6. **Glossary** - the concepts collected from the summaries and steps are defined in
+   plain language.
+7. **Rendering** - Markdown to HTML with syntax highlighting, assembled into the static
+   site.
 
-Responses are cached in the user cache dir keyed by a prompt hash, so reruns are free
-and an interrupted run resumes where it stopped.
+Responses are cached in the user cache dir keyed by a prompt hash, so reruns are free and
+an interrupted run resumes where it stopped.
 
 ## Development
 
 ```bash
 cargo test
 cargo run --example sample_guide   # generate a demo guide with fake data
-./control.sh build
+./control.sh build                # release build
+./control.sh test
 ```
 
 `control.sh` wraps the common tasks: `build`, `test`, `run`, `start`/`stop`/`restart`
@@ -213,3 +255,9 @@ cargo run --example sample_guide   # generate a demo guide with fake data
   you can always compare.
 - Syntax highlighting is approximate: a small built-in tokenizer, not a full parser.
 - Generated guides are static HTML; there is no interactive shell or embedded editor.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Third-party crates keep their own licenses; see `Cargo.lock` and each crate's repository.

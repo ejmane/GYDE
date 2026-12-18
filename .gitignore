@@ -2,7 +2,21 @@
 /dist
 /rebuild-output
 /guide
+/projects
 /config.toml
 /.control
+/todo.md
+/MILESTONES.md
 *.log
 .DS_Store
+
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+id_rsa*
+credentials*.json

@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn template_parses() {
         let cfg: Config = toml::from_str(CONFIG_TEMPLATE).unwrap();
-        assert_eq!(cfg.ai.model, "gpt-4o-mini");
+        assert_eq!(cfg.ai.model, "subq-savant-1.4");
         assert!(!cfg.scan.exclude.is_empty());
     }
 
