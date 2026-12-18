@@ -10,6 +10,10 @@
 *.log
 .DS_Store
 
+# Local demo video tooling (kept on disk, never tracked)
+/demo-video.sh
+/docs/DEMO_VIDEO.md
+
 # Local secrets and credentials
 .env
 .env.*
