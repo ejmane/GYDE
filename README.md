@@ -2,7 +2,7 @@
 
 **Generate Your DIY Explainer.** Learn how an app works by rebuilding it, step by step.
 
-Point GYDE at a git repository. It reads the code, filters out secrets, sends the
+Point GYDE (pronounced guide) at a git repository. It reads the code, filters out secrets, sends the
 filtered source to [SubQ Savant](https://subq.ai), and writes a self-contained website
 that teaches you how to build that app yourself: environment setup, project structure,
 core features in dependency order, and a checkpoint for every step.
