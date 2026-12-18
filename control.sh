@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Control script for the Rebuild CLI.
+# Control script for the GYDE CLI.
 #
 #   ./control.sh build              build the release binary
 #   ./control.sh run <args...>      run in the foreground
-#   ./control.sh start <args...>    run in the background (logs to .control/rebuild.log)
+#   ./control.sh start <args...>    run in the background (logs to .control/gyde.log)
 #   ./control.sh stop               stop the background run
 #   ./control.sh restart <args...>
 #   ./control.sh status
@@ -17,10 +17,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN="$ROOT/target/release/rebuild"
+BIN="$ROOT/target/release/gyde"
 CTL="$ROOT/.control"
-PID_FILE="$CTL/rebuild.pid"
-LOG_FILE="$CTL/rebuild.log"
+PID_FILE="$CTL/gyde.pid"
+LOG_FILE="$CTL/gyde.log"
 ENV_FILE="$CTL/env"
 
 cmd="${1:-help}"
@@ -52,7 +52,7 @@ case "$cmd" in
         fi
         nohup "$BIN" "$@" >>"$LOG_FILE" 2>&1 &
         echo $! >"$PID_FILE"
-        echo "started rebuild (pid $(cat "$PID_FILE")) with args: $*"
+        echo "started gyde (pid $(cat "$PID_FILE")) with args: $*"
         ;;
     stop)
         if [ -f "$PID_FILE" ]; then

@@ -4,16 +4,16 @@
 //!
 //! Open the printed index.html in a browser to check the UI.
 
-use rebuild::config::Config;
-use rebuild::guide::write_guide;
-use rebuild::pipeline::{
+use gyde::config::Config;
+use gyde::guide::write_guide;
+use gyde::pipeline::{
     Analysis, Architecture, GeneratedStep, GlossaryEntry, QuizItem, StepContent, StepSpec,
 };
-use rebuild::scan::{ExcludedFile, FileDoc, RedactedFile, ScanReport};
+use gyde::scan::{ExcludedFile, FileDoc, RedactedFile, ScanReport};
 use std::path::Path;
 
 fn main() -> anyhow::Result<()> {
-    let out = std::env::temp_dir().join("rebuild-sample-guide");
+    let out = std::env::temp_dir().join("gyde-sample-guide");
 
     let scan = ScanReport {
         root: "/home/you/projects/tiny-notes".into(),

@@ -3,20 +3,20 @@ use clap::{Args, Parser, Subcommand};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
-use rebuild::ai::AiClient;
-use rebuild::cache::Cache;
-use rebuild::config::{self, Config};
-use rebuild::guide;
-use rebuild::pipeline::Pipeline;
-use rebuild::pricing;
-use rebuild::scan;
-use rebuild::util::human_bytes;
+use gyde::ai::AiClient;
+use gyde::cache::Cache;
+use gyde::config::{self, Config};
+use gyde::guide;
+use gyde::pipeline::Pipeline;
+use gyde::pricing;
+use gyde::scan;
+use gyde::util::human_bytes;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "rebuild",
+    name = "gyde",
     version,
-    about = "Turn an existing app into a step-by-step guide for rebuilding it yourself",
+    about = "GYDE (Generate Your DIY Explainer): turn an existing app into a step-by-step guide for rebuilding it yourself",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
@@ -53,7 +53,7 @@ enum Command {
     /// Re-render a guide from its saved analysis, without calling the AI
     Update {
         /// Output directory of an earlier run (contains analysis.json)
-        #[arg(default_value = "./rebuild-output")]
+        #[arg(default_value = "./gyde-output")]
         dir: PathBuf,
         #[arg(long)]
         config: Option<PathBuf>,
@@ -160,7 +160,7 @@ fn init_config(force: bool) -> Result<()> {
     std::fs::write(&path, config::CONFIG_TEMPLATE)
         .with_context(|| format!("writing {}", path.display()))?;
     println!("Wrote {}", path.display());
-    println!("Next: add your AI key, then run `rebuild <path-to-app>`.");
+    println!("Next: add your AI key, then run `gyde <path-to-app>`.");
     Ok(())
 }
 
@@ -200,7 +200,7 @@ fn run_guide(args: RunArgs) -> Result<()> {
     }
     cfg.scan.focus = cfg.scan.expand_focus(&root, &cfg.scan.focus);
 
-    print!("Rebuild · scanning {} ...\r", root.display());
+    print!("GYDE · scanning {} ...\r", root.display());
     let _ = std::io::stdout().flush();
     let report = scan::scan(&root, &cfg)?;
     println!("{}", " ".repeat(60));

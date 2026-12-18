@@ -13,7 +13,7 @@ impl Cache {
     pub fn new(project_root: &Path) -> Self {
         let base = dirs::cache_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("rebuild")
+            .join("gyde")
             .join(short_hash(&project_root.display().to_string()));
         Self { dir: base }
     }

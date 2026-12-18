@@ -228,7 +228,7 @@ pub struct OutputConfig {
 impl Default for OutputConfig {
     fn default() -> Self {
         Self {
-            dir: PathBuf::from("./rebuild-output"),
+            dir: PathBuf::from("./gyde-output"),
             open_browser: true,
             write_markdown: true,
         }
@@ -293,7 +293,7 @@ pub fn locate(explicit: Option<&Path>) -> Option<PathBuf> {
         }
     }
     if let Some(dir) = dirs::config_dir() {
-        let candidate = dir.join("rebuild").join(CONFIG_FILE);
+        let candidate = dir.join("gyde").join(CONFIG_FILE);
         if candidate.exists() {
             return Some(candidate);
         }

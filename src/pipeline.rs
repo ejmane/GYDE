@@ -16,7 +16,7 @@ use crate::util::{
     estimate_tokens, extract_json, format_elapsed, human_bytes, short_hash, truncate_chars,
 };
 
-const PROMPT_VERSION: &str = "rebuild-v2";
+const PROMPT_VERSION: &str = "gyde-v2";
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct FileSummary {

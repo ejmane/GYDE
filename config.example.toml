@@ -1,8 +1,8 @@
-# Rebuild configuration.
+# GYDE configuration.
 #
 # This file is read from (in order): --config, ./config.toml, the folder
-# containing the rebuild executable, or the user config dir
-# (~/.config/rebuild/config.toml on Linux, %APPDATA%\rebuild\config.toml on Windows).
+# containing the gyde executable, or the user config dir
+# (~/.config/gyde/config.toml on Linux, %APPDATA%\gyde\config.toml on Windows).
 #
 # Copy it to config.toml and add your key.
 
@@ -56,7 +56,7 @@ chunk_chars = 120000
 # mine = ["src/mine", "scripts"]
 
 [output]
-dir = "./rebuild-output"
+dir = "./gyde-output"
 open_browser = true
 write_markdown = true
 

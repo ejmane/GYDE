@@ -1,13 +1,13 @@
-# Rebuild
+# GYDE
 
-**Learn how an app works by rebuilding it, step by step.**
+**Generate Your DIY Explainer.** Learn how an app works by rebuilding it, step by step.
 
-Point Rebuild at a git repository. It reads the code, filters out secrets, sends the
+Point GYDE at a git repository. It reads the code, filters out secrets, sends the
 filtered source to [SubQ Savant](https://subq.ai), and writes a self-contained website
 that teaches you how to build that app yourself: environment setup, project structure,
 core features in dependency order, and a checkpoint for every step.
 
-![A generated Rebuild guide for micrograd](assets/screenshots/micrograd.png)
+![A generated GYDE guide for micrograd](assets/screenshots/micrograd.png)
 
 ## Try it
 
@@ -15,7 +15,7 @@ core features in dependency order, and a checkpoint for every step.
 ./learn.sh
 ```
 
-Paste a repository URL. Rebuild clones it, analyzes it, and opens your guide in the
+Paste a repository URL. GYDE clones it, analyzes it, and opens your guide in the
 browser.
 
 That's it. No config file to edit, no server to start.
@@ -30,13 +30,13 @@ Done. Guide: projects/small-cool-app-guide/index.html
 
 Works on Linux, macOS, WSL and Git Bash. You need [Rust](https://rustup.rs) and a
 [SubQ API key](https://console.subq.ai/api-keys); `learn.sh` asks for the key the first
-time and builds Rebuild for you.
+time and builds GYDE for you.
 
 ## Why
 
 Vibe coding is great at producing apps and bad at teaching you how they work.
 
-Rebuild turns a finished app into a course. It is for the moment after "it works" when
+GYDE turns a finished app into a course. It is for the moment after "it works" when
 you want to know *why* it works, or when you want to see what you are working towards:
 learn how a window manager works by rebuilding one, how a password manager works by
 rebuilding one, how a neural-net library works by rebuilding one.
@@ -55,12 +55,12 @@ Good first targets:
 | [jq](https://github.com/jqlang/jq) | A JSON processor: parsing, filters, streaming |
 | [fd](https://github.com/sharkdp/fd) | A modern Rust CLI: walking, matching, threading |
 
-## How Rebuild uses Savant
+## How GYDE uses Savant
 
-Rebuild is built around **SubQ Savant** (`subq-savant-1.4`) through the
+GYDE is built around **SubQ Savant** (`subq-savant-1.4`) through the
 OpenAI-compatible endpoint at `https://api.subq.ai/v1`. Savant does the whole analysis:
 per-file summaries, architecture, the learning outline, every step chapter, and the
-glossary. Rebuild was built for the SubQ hackathon.
+glossary. GYDE was built for the SubQ hackathon.
 
 The work is deliberately long-context:
 
@@ -94,7 +94,7 @@ and the "why" of each step. That global synthesis is the core of the product.
 - **Made for learning**: tabs per step, checkboxes, progress saved in the browser,
   export/import of progress, glossary, architecture map, print/PDF.
 - **Cheap reruns**: responses are cached by prompt hash, so an interrupted run resumes
-  where it stopped and `rebuild update` re-renders a guide without any AI calls.
+  where it stopped and `gyde update` re-renders a guide without any AI calls.
 - **Bring your own model**: Savant by default, plus any OpenAI-compatible endpoint,
   Anthropic, Gemini, or a local Ollama/LM Studio/vLLM server.
 
@@ -116,7 +116,7 @@ projects/my-app-guide/
   steps/01-....md   # the same content as Markdown
   architecture.md
   glossary.md
-  analysis.json     # everything needed to re-render with `rebuild update`
+  analysis.json     # everything needed to re-render with `gyde update`
   report.json       # what was included, excluded and redacted
 ```
 
@@ -136,25 +136,25 @@ cp config.example.toml config.toml   # Savant defaults; add your key
 export SUBQ_API_KEY=...
 
 # 1. See what would be sent (no AI call, no key needed)
-./target/release/rebuild scan ./my-app
+./target/release/gyde scan ./my-app
 
 # 2. Generate the guide
-./target/release/rebuild ./my-app
+./target/release/gyde ./my-app
 
 # 3. Re-render later, for free
-./target/release/rebuild update rebuild-output
+./target/release/gyde update gyde-output
 ```
 
-`rebuild init` writes the same commented template. The first run asks for confirmation
+`gyde init` writes the same commented template. The first run asks for confirmation
 before sending anything: `--yes` skips it, `--dry-run` stops after the scan report.
 
 ## CLI
 
 ```
-rebuild [PATH] [OPTIONS]      generate a guide (default path: .)
-rebuild scan <PATH>          secret-filtering report only
-rebuild update [GUIDE_DIR]   re-render a guide from analysis.json (no AI calls)
-rebuild init [--force]       write a config.toml template
+gyde [PATH] [OPTIONS]        generate a guide (default path: .)
+gyde scan <PATH>            secret-filtering report only
+gyde update [GUIDE_DIR]     re-render a guide from analysis.json (no AI calls)
+gyde init [--force]         write a config.toml template
 
 Options:
   --out <DIR>         output directory
@@ -178,9 +178,9 @@ Options:
 
 1. `--config <path>`
 2. `./config.toml`
-3. the folder containing the `rebuild` executable
-4. the user config dir: `~/.config/rebuild/config.toml` (Linux) or
-   `%APPDATA%\rebuild\config.toml` (Windows)
+3. the folder containing the `gyde` executable
+4. the user config dir: `~/.config/gyde/config.toml` (Linux) or
+   `%APPDATA%\gyde\config.toml` (Windows)
 
 Savant is the default. `provider` also accepts a protocol (`openai`, `anthropic`,
 `gemini`, `ollama`) or a preset with a built-in endpoint and key variable:

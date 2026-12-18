@@ -4,7 +4,7 @@
 #
 #   ./learn.sh                      prompt for a repository URL
 #   ./learn.sh <git-url>            clone it directly
-#   ./learn.sh <git-url> --focus ui  pass extra flags to rebuild
+#   ./learn.sh <git-url> --focus ui  pass extra flags to gyde
 #
 # The repository is cloned into ./projects/ (gitignored), the guide is written
 # to ./projects/<name>-guide/, and the guide opens in your browser.
@@ -13,7 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECTS="$ROOT/projects"
-BIN="$ROOT/target/release/rebuild"
+BIN="$ROOT/target/release/gyde"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -70,7 +70,7 @@ fi
 if [ ! -x "$BIN" ]; then
     command -v cargo >/dev/null 2>&1 ||
         die "Rust is required. Install it from https://rustup.rs and run this again."
-    say "Building Rebuild (first run only) ..."
+    say "Building GYDE (first run only) ..."
     (cd "$ROOT" && cargo build --release)
 fi
 

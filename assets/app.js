@@ -5,7 +5,7 @@
   const store = window.localStorage;
 
   // ---------------------------------------------------------------- theme
-  const themeKey = "rebuild:theme";
+  const themeKey = "gyde:theme";
   const savedTheme = store.getItem(themeKey);
   if (savedTheme) root.dataset.theme = savedTheme;
   const themeBtn = document.getElementById("theme-toggle");
@@ -97,7 +97,7 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "rebuild-progress-" + guideId + ".json";
+      link.download = "gyde-progress-" + guideId + ".json";
       document.body.appendChild(link);
       link.click();
       link.remove();

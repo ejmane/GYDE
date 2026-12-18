@@ -442,6 +442,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gyde"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs",
+ "globset",
+ "ignore",
+ "open",
+ "pulldown-cmark",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -958,26 +978,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
 dependencies = [
  "rand_core",
-]
-
-[[package]]
-name = "rebuild"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "dirs",
- "globset",
- "ignore",
- "open",
- "pulldown-cmark",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml",
 ]
 
 [[package]]

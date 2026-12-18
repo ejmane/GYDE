@@ -1,4 +1,4 @@
-//! Rough price estimates for the models Rebuild knows about.
+//! Rough price estimates for the models GYDE knows about.
 //!
 //! Prices are US dollars per million tokens and are only a convenience: they
 //! go stale, so they can be overridden in the config with
